@@ -5,8 +5,9 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use koksha_proto::Event;
 use koksha_proto::contacts::{
-    ContactRequest, ContactRequestOutcome, ContactsResponse, NOTE_MAX_CHARS, NewContactRequest,
-    NewContactResponse, PersonalInvite,
+    ContactRequest, ContactRequestOutcome, ContactsResponse, InviteRight, NOTE_MAX_CHARS,
+    NewContactRequest, NewContactResponse, ONE_TIME_INVITES_MAX, OneTimeInvite, OneTimeInvites,
+    PersonalInvite,
 };
 use koksha_proto::encoding::b64_encode;
 use koksha_proto::user::split_address;
@@ -149,7 +150,7 @@ pub fn import_contact_event(state: &AppState, origin: &str, event: &FedEvent) ->
                 .map(|n| n.chars().take(NOTE_MAX_CHARS).collect::<String>());
             let mine = state.storage.contact_request_between(&to, &from)?;
             let invited = match code {
-                Some(code) => state.storage.user_by_invite(code)? == Some(user.id),
+                Some(code) => state.storage.use_contact_invite(user.id, code)?,
                 None => false,
             };
             if invited || mine.is_some() || state.storage.has_contact(user.id, &from)? {
@@ -289,7 +290,7 @@ pub async fn request(
         .storage
         .contact_request_between(&to_addr, &me.address)?;
     let invited = match &req.code {
-        Some(code) => state.storage.user_by_invite(code)? == Some(to.id),
+        Some(code) => state.storage.use_contact_invite(to.id, code)?,
         None => false,
     };
     if invited || incoming.is_some() || state.storage.has_contact(to.id, &me.address)? {
@@ -389,8 +390,11 @@ pub async fn invite(
     CurrentUser(me): CurrentUser,
 ) -> ApiResult<Json<PersonalInvite>> {
     match state.storage.user_invite(me.user_id)? {
-        Some(code) => Ok(Json(PersonalInvite { code })),
-        None => new_invite(&state, me.user_id),
+        Some(code) => Ok(Json(PersonalInvite {
+            code,
+            right: invite_right(&state, &me)?,
+        })),
+        None => new_invite(&state, &me),
     }
 }
 
@@ -399,13 +403,65 @@ pub async fn renew_invite(
     State(state): State<AppState>,
     CurrentUser(me): CurrentUser,
 ) -> ApiResult<Json<PersonalInvite>> {
-    new_invite(&state, me.user_id)
+    new_invite(&state, &me)
 }
 
-fn new_invite(state: &AppState, user_id: i64) -> ApiResult<Json<PersonalInvite>> {
+fn new_invite(state: &AppState, me: &UserCtx) -> ApiResult<Json<PersonalInvite>> {
     let code = b64_encode(&random_bytes::<12>());
-    state.storage.set_user_invite(user_id, &code)?;
-    Ok(Json(PersonalInvite { code }))
+    state.storage.set_user_invite(me.user_id, &code)?;
+    Ok(Json(PersonalInvite {
+        code,
+        right: invite_right(state, me)?,
+    }))
+}
+
+fn invite_right(state: &AppState, me: &UserCtx) -> ApiResult<InviteRight> {
+    Ok(state.policy.invite_right(
+        &state.config,
+        super::admin::is_admin(state, &me.username)?,
+        state.storage.user_can_invite(me.user_id)?,
+    ))
+}
+
+/// `GET /api/v0/account/invites`: unused one-time invites.
+pub async fn one_time_invites(
+    State(state): State<AppState>,
+    CurrentUser(me): CurrentUser,
+) -> ApiResult<Json<OneTimeInvites>> {
+    Ok(Json(OneTimeInvites {
+        invites: state.storage.one_time_invites(me.user_id)?,
+    }))
+}
+
+/// `POST /api/v0/account/invites`: a new one-time invite.
+pub async fn add_one_time_invite(
+    State(state): State<AppState>,
+    CurrentUser(me): CurrentUser,
+) -> ApiResult<Json<OneTimeInvite>> {
+    if invite_right(&state, &me)? == InviteRight::None {
+        return Err(AppError::forbidden("you cannot invite new people"));
+    }
+    if state.storage.one_time_invites(me.user_id)?.len() >= ONE_TIME_INVITES_MAX {
+        return Err(AppError::conflict("too many unused invites"));
+    }
+    let invite = OneTimeInvite {
+        code: b64_encode(&random_bytes::<12>()),
+        created_at: now_ms(),
+    };
+    state.storage.add_one_time_invite(me.user_id, &invite)?;
+    Ok(Json(invite))
+}
+
+/// `DELETE /api/v0/account/invites/{code}`: an unused one-time invite stops working.
+pub async fn delete_one_time_invite(
+    State(state): State<AppState>,
+    CurrentUser(me): CurrentUser,
+    Path(code): Path<String>,
+) -> ApiResult<StatusCode> {
+    if !state.storage.delete_one_time_invite(me.user_id, &code)? {
+        return Err(AppError::not_found("no such invite"));
+    }
+    Ok(StatusCode::NO_CONTENT)
 }
 
 fn valid_address(address: &str) -> ApiResult<&str> {

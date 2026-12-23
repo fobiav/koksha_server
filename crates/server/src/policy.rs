@@ -4,6 +4,7 @@
 //! [`ApiError`] with the code `forbidden`/`not_found`. This keeps the rules (registration,
 //! contacts, blocks, roles) in one place, the same for clients and federation.
 
+use koksha_proto::contacts::InviteRight;
 use koksha_proto::discovery::RegistrationMode;
 use koksha_proto::room::{Membership, Role, RoomKind, RoomMember};
 use koksha_proto::{ApiError, ErrorCode};
@@ -141,13 +142,25 @@ impl Policy {
         Ok(())
     }
 
-    /// Whether one can register with this invite code. `personal`: it is a personal invite of one
-    /// of the users.
+    /// How a user may bring new people to the server. In the invite mode an administrator invites
+    /// anyone, `can_invite` (those who came from the administrator) only with one-time codes.
+    pub fn invite_right(&self, config: &Config, admin: bool, can_invite: bool) -> InviteRight {
+        match config.registration {
+            RegistrationMode::Open => InviteRight::Many,
+            RegistrationMode::Closed => InviteRight::None,
+            RegistrationMode::Invite if admin => InviteRight::Many,
+            RegistrationMode::Invite if can_invite => InviteRight::Once,
+            RegistrationMode::Invite => InviteRight::None,
+        }
+    }
+
+    /// Whether one can register with this invite code. `invited`: it is an invite of a user with
+    /// this right, `true` for a one-time one.
     pub fn can_register(
         &self,
         config: &Config,
         invite: Option<&str>,
-        personal: bool,
+        invited: Option<(InviteRight, bool)>,
     ) -> Result<(), ApiError> {
         match config.registration {
             RegistrationMode::Open => Ok(()),
@@ -155,7 +168,14 @@ impl Policy {
                 ErrorCode::Forbidden,
                 "registration is closed",
             )),
-            RegistrationMode::Invite if personal => Ok(()),
+            RegistrationMode::Invite
+                if matches!(
+                    invited,
+                    Some((InviteRight::Many, _) | (InviteRight::Once, true))
+                ) =>
+            {
+                Ok(())
+            }
             RegistrationMode::Invite => {
                 let expected = config.invite_code.as_deref().unwrap_or_default().as_bytes();
                 let given = invite.unwrap_or_default().trim().as_bytes();
@@ -353,18 +373,28 @@ mod tests {
     fn registration_modes() {
         let p = Policy;
         assert!(
-            p.can_register(&config(RegistrationMode::Open, None), None, false)
+            p.can_register(&config(RegistrationMode::Open, None), None, None)
                 .is_ok()
         );
         assert!(
-            p.can_register(&config(RegistrationMode::Closed, None), None, true)
-                .is_err()
+            p.can_register(
+                &config(RegistrationMode::Closed, None),
+                None,
+                Some((InviteRight::Many, true))
+            )
+            .is_err()
         );
         let invite = config(RegistrationMode::Invite, Some("abc"));
-        assert!(p.can_register(&invite, Some("abc"), false).is_ok());
-        assert!(p.can_register(&invite, Some("abd"), false).is_err());
-        assert!(p.can_register(&invite, None, false).is_err());
-        assert!(p.can_register(&invite, Some("personal"), true).is_ok());
+        assert!(p.can_register(&invite, Some("abc"), None).is_ok());
+        assert!(p.can_register(&invite, Some("abd"), None).is_err());
+        assert!(p.can_register(&invite, None, None).is_err());
+        let by = |right, once| {
+            p.can_register(&invite, Some("x"), Some((right, once)))
+                .is_ok()
+        };
+        assert!(by(InviteRight::Many, false) && by(InviteRight::Many, true));
+        assert!(by(InviteRight::Once, true) && !by(InviteRight::Once, false));
+        assert!(!by(InviteRight::None, true) && !by(InviteRight::None, false));
     }
 
     fn member(user: &str, role: Role) -> RoomMember {

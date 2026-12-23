@@ -339,6 +339,17 @@ pub const MIGRATIONS: &[Migration] = &[
               ALTER TABLE fed_servers ADD COLUMN last_fail_at INTEGER;
               UPDATE fed_servers SET first_ok_at = last_ok_at;",
     },
+    Migration {
+        version: 16,
+        // One-time invites (spec 03 §3.1.2). Those who registered earlier may create them.
+        sql: "ALTER TABLE users ADD COLUMN can_invite INTEGER NOT NULL DEFAULT 1;
+              CREATE TABLE one_time_invites (
+                  code        TEXT PRIMARY KEY,
+                  user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                  created_at  INTEGER NOT NULL
+              );
+              CREATE INDEX one_time_invites_user ON one_time_invites (user_id);",
+    },
 ];
 
 /// Applies all migrations newer than the current version, each in its own transaction.

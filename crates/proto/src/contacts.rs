@@ -46,11 +46,43 @@ pub struct NewContactRequest {
     pub code: Option<String>,
 }
 
-/// Personal invite: `GET|POST /account/invite`. The code works both for registration
-/// (`RegisterRequest::invite`) and for a contact request.
+/// Personal invite: `GET|POST /account/invite`. The code works for a contact request and, with
+/// [`InviteRight::Many`], for registration (`RegisterRequest::invite`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PersonalInvite {
     pub code: String,
+    #[serde(default)]
+    pub right: InviteRight,
+}
+
+/// How a user may bring new people to the server.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InviteRight {
+    /// Any number of people with the personal invite.
+    #[default]
+    Many,
+    /// One person per one-time code (`/account/invites`).
+    Once,
+    /// Not at all: the personal invite only makes contacts.
+    None,
+}
+
+/// Unused one-time codes a user can have at a time.
+pub const ONE_TIME_INVITES_MAX: usize = 20;
+
+/// A one-time code: the first person to register with it (or to use it in a contact request)
+/// spends it. Response of `POST /account/invites`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OneTimeInvite {
+    pub code: String,
+    pub created_at: i64,
+}
+
+/// `GET /account/invites`: unused one-time codes, new ones first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OneTimeInvites {
+    pub invites: Vec<OneTimeInvite>,
 }
 
 /// What became of a contact request.

@@ -8,6 +8,7 @@ use koksha_proto::auth::{
     NewDevice, PreloginRequest, PreloginResponse, RecoverBeginRequest, RecoverBeginResponse,
     RecoverRequest, RegisterRequest, SessionInfo, SessionsResponse, SetRecoveryRequest,
 };
+use koksha_proto::discovery::RegistrationMode;
 use koksha_proto::encoding::{b64_decode_exact, b64_encode};
 use koksha_proto::user::normalize_username;
 
@@ -19,7 +20,7 @@ use crate::clock::now_ms;
 use crate::crypto::{hmac_prefix, new_token, sha256_b64};
 use crate::policy::{Actor, UserCtx};
 use crate::ratelimit;
-use crate::storage::NewUser;
+use crate::storage::{Created, NewUser};
 
 // --- input checks --------------------------------------------------------------
 
@@ -176,15 +177,25 @@ pub async fn register(
     }
     // Restoring from a mirror (spec 09 §9.3) needs no invite.
     let inviter = match req.invite.as_deref().map(str::trim) {
-        Some(code) if !code.is_empty() => state.storage.user_by_invite(code)?,
+        Some(code) if !code.is_empty() => state.storage.invite_owner(code)?,
         _ => None,
     };
+    let by_admin = match &inviter {
+        Some(i) => super::admin::is_admin(&state, &i.username)?,
+        None => false,
+    };
+    let invited = inviter.as_ref().map(|i| {
+        let right = state
+            .policy
+            .invite_right(&state.config, by_admin, i.can_invite);
+        (right, i.one_time)
+    });
     let restored = match &req.restore {
         Some(proof) => Some(super::mirror::check_restore(&state, ip, proof).await?),
         None => {
             state
                 .policy
-                .can_register(&state.config, req.invite.as_deref(), inviter.is_some())?;
+                .can_register(&state.config, req.invite.as_deref(), invited)?;
             None
         }
     };
@@ -222,33 +233,43 @@ pub async fn register(
         ));
     }
 
+    // Who came with the server's code or from an administrator may invite, their guests may not.
+    let with_server_code = state.config.registration == RegistrationMode::Invite
+        && inviter.is_none()
+        && restored.is_none();
+    let one_time_invite = match &inviter {
+        Some(i) if i.one_time && restored.is_none() => req.invite.as_deref().map(str::trim),
+        _ => None,
+    };
     let auth_hash = state.passwords.hash(secret).await?;
     let now = now_ms();
-    let user_id = state
-        .storage
-        .create_user(&NewUser {
-            username: &name,
-            salt: &req.salt,
-            kdf: &req.kdf,
-            auth_hash: &auth_hash,
-            profile: &req.profile,
-            key_backup: &req.key_backup,
-            device_id: &req.device.device_id,
-            device_name: req.device.name.trim(),
-            now,
-        })?
-        .ok_or_else(|| AppError::conflict("the username is taken"))?;
+    let created = state.storage.create_user(&NewUser {
+        username: &name,
+        salt: &req.salt,
+        kdf: &req.kdf,
+        auth_hash: &auth_hash,
+        profile: &req.profile,
+        key_backup: &req.key_backup,
+        device_id: &req.device.device_id,
+        device_name: req.device.name.trim(),
+        now,
+        can_invite: with_server_code || by_admin,
+        one_time_invite,
+    })?;
+    let user_id = match created {
+        Created::User(id) => id,
+        Created::NameTaken => return Err(AppError::conflict("the username is taken")),
+        Created::InviteUsed => return Err(AppError::forbidden("the invite is already used")),
+    };
     let token = start_session(&state, user_id, &req.device.device_id)?;
     if let Some(mirror) = restored {
         state.storage.delete_mirror(&mirror.user)?;
         tracing::info!(user = %address, from = %mirror.user, "account restored from a mirror");
     }
     // A personal invite makes the new user and the inviter contacts at once.
-    if let Some(inviter) = inviter
-        && let Some(user) = state.storage.user_by_id(inviter)?
-    {
-        let inviter_address = state.address_of(&user.username);
-        super::contacts::befriend(&state, (user_id, &address), (inviter, &inviter_address))?;
+    if let Some(inviter) = inviter {
+        let theirs = state.address_of(&inviter.username);
+        super::contacts::befriend(&state, (user_id, &address), (inviter.user_id, &theirs))?;
     }
     // A backup server right away, not in an hour.
     let peers = state.clone();
