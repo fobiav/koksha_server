@@ -37,6 +37,8 @@ sudo INSTALL_DOMAIN=chat.example.org bash install.sh
 | `sudo INSTALL_ACTION=backup bash install.sh` | Делает архив в `/opt/koksha/backups` |
 | `sudo INSTALL_ACTION=status bash install.sh` | Проверяет, что сервер отвечает |
 
+Новый выпуск сервер ставит сам ночью, а если он не запустился, возвращает прежний. Чтобы выключить это, ставьте сервер с `INSTALL_AUTO_UPDATE=off` ([подробнее](spec/08-install.md#83-automatic-updates)).
+
 Все параметры описаны в [docs/spec/08-install.md](spec/08-install.md) (на английском).
 
 ### Домен

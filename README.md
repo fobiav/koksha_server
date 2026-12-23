@@ -37,6 +37,8 @@ The script installs Docker if needed, starts the server, Caddy (HTTPS certificat
 | `sudo INSTALL_ACTION=backup bash install.sh` | Makes an archive in `/opt/koksha/backups` |
 | `sudo INSTALL_ACTION=status bash install.sh` | Checks that the server answers |
 
+A new release is installed by itself at night; if it does not start, the previous one is put back. To turn this off, install with `INSTALL_AUTO_UPDATE=off` ([details](docs/spec/08-install.md#83-automatic-updates)).
+
 All options are described in [docs/spec/08-install.md](docs/spec/08-install.md).
 
 ### Domain

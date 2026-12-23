@@ -58,6 +58,8 @@ pub struct InstallOptions {
     pub port: u16,
     /// Memory limit of the server, for example `150m`.
     pub mem_limit: String,
+    /// Check for a new release every night and install it.
+    pub auto_update: bool,
     /// Your own Docker image instead of the released program.
     pub image: Option<String>,
     /// URL of the server program; `None`: the latest release (its checksum is verified).
@@ -80,6 +82,7 @@ impl InstallOptions {
             voice: true,
             port: 3000,
             mem_limit: "150m".into(),
+            auto_update: true,
             image: None,
             binary_url: None,
             settings: Vec::new(),
@@ -154,6 +157,7 @@ impl Job {
                 ("INSTALL_VOICE", on(o.voice)),
                 ("INSTALL_PORT", o.port.to_string()),
                 ("INSTALL_MEM_LIMIT", o.mem_limit.clone()),
+                ("INSTALL_AUTO_UPDATE", on(o.auto_update)),
             ]);
             for (k, v) in [
                 ("INSTALL_IMAGE", &o.image),
