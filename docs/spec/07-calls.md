@@ -1,0 +1,113 @@
+# 7. Calls
+
+Sound and video go through [LiveKit](https://livekit.io) (an SFU) running next to the Koksha server. The Koksha server does not pass media through itself. It:
+
+- decides who can call in a room (the same policy as for messages);
+- issues LiveKit tokens;
+- keeps the call state (who is in it) and sends it to the members of the room. By this state clients show an incoming call and "a call is in progress".
+
+A call belongs to a room: a direct chat, a group or a voice channel. There are no calls in Saved messages. A room has at most one call at a time.
+
+## 7.1 Switching on
+
+Calls work if the server has `KOKSHA_LIVEKIT_URL` (the external LiveKit address, `wss://…`), `KOKSHA_LIVEKIT_KEY` and `KOKSHA_LIVEKIT_SECRET`. `GET /api/info` returns `"calls": true`. Without these settings the requests of this section answer `forbidden`.
+
+## 7.2 Call state
+
+```json
+{
+  "call_id": "c_7Q2M…",
+  "room_id": "!abc@example.org",
+  "started_by": "alex@example.org",
+  "started_at": 1766116800000,
+  "members": [
+    { "user": "alex@example.org", "device_id": "DEV_7Q2M", "joined_at": 1766116800000 }
+  ]
+}
+```
+
+A participant of a call is a device: a person may join from two devices. A call starts when the first device joins and ends when the last one leaves.
+
+## 7.3 Requests
+
+| Request | What it does |
+| --- | --- |
+| `GET /rooms/{room_id}/call` | `{call}`: the current call or `{"call": null}` |
+| `POST /rooms/{room_id}/call/join` | Join (or start a call). → `{call, livekit: {url, room, token}}` |
+| `POST /rooms/{room_id}/call/leave` | Leave. The last one to leave ends the call |
+| `POST /rooms/{room_id}/call/decline` | `{call_id}`: do not answer. The others get `call_declined` |
+| `POST /rooms/{room_id}/call/ping` | The device is still in the call. Sent every 30 s |
+
+The right to all of this is the same as to send messages to the room (`RoomAction::Call` in the server's policy). A device that has not sent `ping` for more than 90 s is removed from the call by the server (the app crashed, the network is gone).
+
+## 7.4 LiveKit token
+
+A JWT signed with HS256 with the key `KOKSHA_LIVEKIT_SECRET`, as LiveKit requires:
+
+- `iss` is `KOKSHA_LIVEKIT_KEY`, `sub` is `<address>|<device_id>`, `name` is the address;
+- `nbf`, `exp`: the token is valid for 6 hours (LiveKit renews it for the connected);
+- `video`: `{room, roomJoin: true, canPublish: true, canSubscribe: true, canPublishData: true}`.
+
+The LiveKit room name is `koksha_` and the first 32 hex digits of the SHA-256 of `room_id`, so one LiveKit can be shared with other programs.
+
+## 7.5 Stream events
+
+| `t` | When |
+| --- | --- |
+| `call` | `{room_id, call}`: a call started, someone joined or left. `call: null`: the call ended |
+| `call_declined` | `{room_id, call_id, user}`: a member of the room declined the call |
+
+Both are stored in the stream like other events, so a device that connects later learns about the current call. The server keeps call state in memory: after a restart there are no calls and clients join again.
+
+## 7.6 Encryption of a call
+
+Calls use LiveKit's end-to-end encryption (frames are encrypted on the client, the SFU does not see them). The shared call key (32 random bytes) is made by the first device of the call. Only devices that are in the call now get the key: it is sent as a to-device message over Olm (section 5.2, `to_device`) of type `call_key`:
+
+```json
+{ "type": "call_key", "content": { "room_id": "!abc@…", "call_id": "c_…", "key": "<base64url>", "index": 0 } }
+```
+
+The key is given out by the "keeper", the device of the call with the smallest `joined_at`:
+
+- a new device joined: the keeper sends it the current key;
+- a device left: the keeper makes a new key with the next `index` (0–15 in a circle) and sends it to all who stay. Whoever left cannot decrypt new frames;
+- the keeper itself left: the next one by `joined_at` becomes the keeper and changes the key at once.
+
+A client accepts `call_key` only from a device that is in this call now. Devices without the call key do not hear or see the others. The server does not know the keys.
+
+The call key is not sent over Megolm: the room session is known to all members of the room, while the key must be known only to those in the call.
+
+## 7.7 Federation
+
+- **The call's server** is the server in `room_id`: the owner of a group, the creator's server for a direct chat. Only it keeps the call state and issues tokens of its LiveKit. Participants from other servers connect to that LiveKit.
+- A client always asks its own server (requests 7.3). If the call's server is another one, the home server checks its half of the rights (room membership, blocks) and passes the action at once: `POST /federation/v0/rooms/{room_id}/call/{join|leave|ping|decline|mute}` with the body `{actor, device_id, call_id?}` (`call_id` for `decline`). The answer is `{call, livekit?}`; `livekit` only for `join`. The call's server checks the rights by the same policy.
+- The call's server sends the new call state to the members' servers in the federation event `{"t":"call", room_id, call}` (through the queue, 04 §4.2), a refusal in `{"t":"call_declined", room_id, call_id, user}`. The recipient accepts them only from the call's server and only for a room it has a copy of, remembers the state (for `GET /call`) and shows it to its members with the events of 7.5.
+- If the call's server is unavailable, the error is `unavailable`. Whether calls are on is decided by the call's server (its `KOKSHA_LIVEKIT_*`), not the participant's home server.
+- The call key (7.6) goes between servers as an ordinary `to_device`.
+
+## 7.8 Data channel of a call
+
+Participants exchange messages over the LiveKit data channel (`publishData`, reliable delivery) with a `topic`. The body is JSON encrypted with XChaCha20-Poly1305 with a subkey, HKDF-SHA256 of the call key (§7.6, info `koksha call data`); after a key change the recipient also tries the previous one. The server and LiveKit do not see the content and take no part in the exchange.
+
+**`draw`: drawings** (`b` is the board: over a screen share, `screen:<address|device>`, the shared one, `board`). Points are fractions of the board, the width of a line and the size of text are thousandths of its width:
+- `{t: "stroke", b, s, a?}`: a new drawing or its continuation: `s: {id, tool, c, w, a, from, p, done, lk?, tl?, x?, s?, u?}`: the tool, ARGB color, width, opacity, the point to continue from, the points, whether it is finished, whether it is locked, a laser trail, text and its style, a picture (an attachment with a key, 03 §3.5). What is being drawn is sent every 40 ms, at most 300 points at once. `a` is the author if the drawing is resent by someone else;
+- `{t: "mod", b, s}`: a drawing was moved or changed, `{t: "del", b, id}`, `{t: "clear", b}`, `{t: "bg", b, c, p}`: the background of the board;
+- `{t: "perm", b, m: "all"|"none"|"some", who}`: who may draw on the share; accepted only from the person sharing, drawings of the others are not shown;
+- `{t: "hello"}`: a newcomer asks for drawings and permissions.
+
+**`rec`: recording:**
+- `{t: "hello"}`: a newcomer asks for the state; everyone answers `{t: "state", no_rec, rec, stream?}`: whether they forbid recording (`no_rec` from `prefs.enc`, 03 §3.1.1), whether they are recording the talk and whose share they record (`stream` = `address|device`). `state` is repeated on every change;
+- `{t: "ask", id}`: a request to record the talk, `{t: "answer", id, ok}`: the answer.
+
+**`ctl`: remote control** (every message has an addressee, `to` = `address|device`):
+- `{t: "ask", to}`: a viewer of the share asks for control; `{t: "grant", to, w, h}`: the person sharing agreed (the size of the source in pixels), `{t: "deny", to, why?}`: refused (`why: "unsupported"`: impossible on their system); `{t: "stop", to}`: either side ends it;
+- input is accepted only from the one who was allowed: `{t: "m", x, y}` (the cursor, 0…10000 of the source), `{t: "b", n, d}` (button 0 — left, 1 — right, 2 — middle; `d` — pressed), `{t: "w", n}` (the wheel, clicks, up is positive), `{t: "k", c, d}` (a key, USB HID code);
+- one person controls at a time; when the share stops or a participant leaves, control ends and pressed keys are released.
+
+Rules of recording (respected by clients, the server cannot check them): while someone with `no_rec` is in the call, nobody records, and a started recording stops; consent is not needed in a direct chat and for administrators and owners of a group or a space; otherwise recording starts when all participants answered `ok: true` (wait for 30 s). A screen share is recorded without asking unless the person sharing forbids recording. Participants see who records what.
+
+## 7.9 Call record and a participant's microphone
+
+When the last participant leaves a call in a direct chat or a group, the call's server adds the event `call.log` `{call_id, by, started_at, duration, users}` to the room: `by` is who called, `duration` is how long two or more people talked (ms), `users` is who was there. `duration: 0` and only the caller in `users` is a missed call: it counts as unread for the others. A client cannot send such an event.
+
+`POST /rooms/{room_id}/call/mute` `{user, on}`: an administrator of a group or a space mutes a participant with a lower role (between servers it is the action `mute` with the same body in the field `mute`). The mark is `muted: true` in the call state and lasts until the end of the call, even if the person joins again. A client with `muted` sends no sound, and the others MUST NOT play its sound.

@@ -1,0 +1,442 @@
+#!/usr/bin/env bash
+# Installs, updates and backs up a Koksha server on Linux (Debian, Ubuntu).
+#
+# The app runs this script over SSH (spec 08): it puts `export INSTALL_*` lines before the
+# script and feeds everything to `bash -s`, so secrets are not visible in the process list.
+# It can also be run by hand: INSTALL_DOMAIN=chat.example.org bash install.sh
+# Progress is printed as lines for the app:
+#   INSTALL_STEP <step>          a step has started
+#   INSTALL_RESULT <json>        the outcome
+#   INSTALL_ERROR <step> <text>  an error (the exit status is not 0)
+# Everything else is a log for people.
+set -euo pipefail
+
+# Choices made at installation (mode, Caddy, voice, ports…) are saved in install.conf;
+# an update takes them from there, explicit INSTALL_* values win.
+CONF="${INSTALL_ROOT:-/opt/koksha}/install.conf"
+if [ "${INSTALL_ACTION:-install}" != install ] && [ -f "$CONF" ]; then
+  # shellcheck disable=SC1090
+  . "$CONF"
+fi
+
+ACTION="${INSTALL_ACTION:-install}"          # install | update | backup | status
+ROOT="${INSTALL_ROOT:-/opt/koksha}"
+MODE="${INSTALL_MODE:-docker}"               # docker | systemd
+DOMAIN="${INSTALL_DOMAIN:-}"
+NAME="${INSTALL_NAME:-Koksha}"
+REGISTRATION="${INSTALL_REGISTRATION:-invite}"
+RELEASES="https://github.com/fobiav/koksha_server/releases/latest/download"
+BINARY_URL="${INSTALL_BINARY_URL:-}"         # empty: the latest release for this processor
+IMAGE="${INSTALL_IMAGE:-}"                   # your own Docker image instead of the release
+CADDY="${INSTALL_CADDY:-on}"                 # on: HTTPS through Caddy; off: your own proxy
+VOICE="${INSTALL_VOICE:-on}"                 # on: LiveKit for calls
+PORT="${INSTALL_PORT:-3000}"                 # server port on the host when INSTALL_CADDY=off
+MEM_LIMIT="${INSTALL_MEM_LIMIT:-150m}"
+LK_UDP_START="${INSTALL_LK_UDP_START:-50000}"
+LK_UDP_END="${INSTALL_LK_UDP_END:-50100}"
+DRY_RUN="${INSTALL_DRY_RUN:-}"               # 1: only files, no apt/docker/systemctl
+
+STEP="check"
+step() { STEP="$1"; echo "INSTALL_STEP $1"; }
+fail() { echo "INSTALL_ERROR $STEP $*"; exit 1; }
+trap 'echo "INSTALL_ERROR $STEP a command failed (line $LINENO)"' ERR
+run() { if [ -n "$DRY_RUN" ]; then echo "(dry run) $*"; else "$@"; fi; }
+rand() { head -c "$1" /dev/urandom | od -An -tx1 | tr -d ' \n'; }
+json_str() { printf '"%s"' "$(printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g')"; }
+
+# A value from .env (empty if there is none).
+env_get() { [ -f "$ROOT/.env" ] && sed -n "s/^$1=//p" "$ROOT/.env" | tail -n1 || true; }
+# Add to .env unless the setting is there already (an update keeps what is set).
+env_default() { [ -n "$(env_get "$1")" ] || echo "$1=$2" >>"$ROOT/.env"; }
+# Set a value in .env (replace or add).
+env_set() {
+  local tmp="$ROOT/.env.tmp"
+  { grep -v "^$1=" "$ROOT/.env" || true; echo "$1=$2"; } >"$tmp"
+  chmod 600 "$tmp"
+  mv "$tmp" "$ROOT/.env"
+}
+
+public_url() {
+  if [ "$CADDY" = on ]; then echo "https://$DOMAIN"; else echo "http://$DOMAIN:$PORT"; fi
+}
+
+# Who listens on a port: the program's name, "?" if unknown, nothing if the port is free.
+port_owner() {
+  local line
+  line="$(ss -Hln"$1"p "$2" 2>/dev/null | head -n1)" || true
+  [ -n "$line" ] || return 0
+  sed -n 's/.*users:(("\([^"]*\)".*/\1/p' <<<"$line" | grep . || echo "?"
+}
+
+# Stops the installation before anything is changed if another program holds a needed port.
+check_ports() {
+  command -v ss >/dev/null || return 0
+  local port owner tcp=()
+  if [ "$CADDY" = on ]; then
+    tcp+=(80 443)
+    [ "$MODE" = systemd ] && tcp+=(3000)
+  else
+    tcp+=("$PORT")
+  fi
+  if [ "$VOICE" = on ]; then
+    tcp+=(7881)
+    if [ "$CADDY" = off ] || [ "$MODE" = systemd ]; then tcp+=(7880); fi
+  fi
+  for port in "${tcp[@]}"; do
+    owner="$(port_owner t "sport = :$port")"
+    [ -z "$owner" ] || fail "port $port/tcp is already in use by another program ($owner)"
+  done
+  if [ "$VOICE" = on ]; then
+    owner="$(port_owner u "sport >= :$LK_UDP_START and sport <= :$LK_UDP_END")"
+    [ -z "$owner" ] || fail "a port in $LK_UDP_START-$LK_UDP_END/udp is already in use by another program ($owner)"
+  fi
+}
+
+check() {
+  step check
+  [ -n "$DRY_RUN" ] || [ "$(id -u)" = 0 ] || fail "root rights are needed (sudo)"
+  case "$MODE" in docker | systemd) ;; *) fail "INSTALL_MODE: docker or systemd" ;; esac
+  if [ "$ACTION" = install ]; then
+    [ -n "$DOMAIN" ] || fail "no domain is given (INSTALL_DOMAIN)"
+    case "$REGISTRATION" in open | invite | closed) ;; *) fail "INSTALL_REGISTRATION: open, invite or closed" ;; esac
+  elif [ ! -f "$ROOT/.env" ]; then
+    fail "the server is not installed in $ROOT"
+  else
+    DOMAIN="$(env_get KOKSHA_DOMAIN)"
+  fi
+  if [ -z "$DRY_RUN" ] && [ "$ACTION" = install ] && ! command -v apt-get >/dev/null; then
+    fail "only Debian and Ubuntu are supported (no apt-get)"
+  fi
+  # A repeated installation finds its own programs on these ports.
+  if [ "$ACTION" = install ] && [ ! -f "$CONF" ] && [ "${INSTALL_CHECK_PORTS:-$([ -n "$DRY_RUN" ] || echo on)}" = on ]; then
+    check_ports
+  fi
+}
+
+deps() {
+  step deps
+  run apt-get update -qq
+  run apt-get install -y -qq curl ca-certificates tar >/dev/null
+  if [ "$MODE" = docker ]; then
+    if [ -n "$DRY_RUN" ] || ! command -v docker >/dev/null; then
+      run sh -c 'curl -fsSL https://get.docker.com | sh'
+    elif ! docker compose version >/dev/null 2>&1; then
+      apt-get install -y -qq docker-compose-plugin >/dev/null 2>&1 ||
+        apt-get install -y -qq docker-compose-v2 >/dev/null
+    fi
+  else
+    [ "$CADDY" = on ] && run apt-get install -y -qq caddy >/dev/null
+    [ "$VOICE" = on ] && run sh -c 'curl -sSL https://get.livekit.io | bash'
+  fi
+  return 0
+}
+
+write_env() {
+  mkdir -p "$ROOT/data"
+  touch "$ROOT/.env"
+  chmod 600 "$ROOT/.env"
+  local data="/data"
+  [ "$MODE" = systemd ] && data="$ROOT/data"
+  env_default KOKSHA_BIND "0.0.0.0:3000"
+  [ "$MODE" = systemd ] && [ "$CADDY" = off ] && env_default KOKSHA_BIND "0.0.0.0:$PORT"
+  env_default KOKSHA_DATA_DIR "$data"
+  env_default KOKSHA_NAME "$NAME"
+  env_default KOKSHA_DOMAIN "$DOMAIN"
+  env_default KOKSHA_PUBLIC_URL "$(public_url)"
+  env_default KOKSHA_REGISTRATION "$REGISTRATION"
+  [ "$REGISTRATION" = invite ] && env_default KOKSHA_INVITE_CODE "$(rand 6)"
+  if [ "$VOICE" = on ]; then
+    local scheme="wss"
+    [ "$CADDY" = on ] || scheme="ws"
+    env_default KOKSHA_LIVEKIT_URL "$scheme://$DOMAIN"
+    env_default KOKSHA_LIVEKIT_KEY "kok$(rand 6)"
+    env_default KOKSHA_LIVEKIT_SECRET "$(rand 24)"
+  fi
+  # Settings of the advanced mode: INSTALL_SET_KOKSHA_X=value → KOKSHA_X in .env.
+  local v name
+  for v in $(compgen -v INSTALL_SET_); do
+    name="${v#INSTALL_SET_}"
+    [[ "$name" =~ ^KOKSHA_[A-Z0-9_]+$ ]] || fail "invalid setting name: $name"
+    env_set "$name" "${!v}"
+  done
+  return 0
+}
+
+write_livekit_config() {
+  cat >"$ROOT/livekit.yaml" <<YAML
+# LiveKit for Koksha calls (written by the installer).
+port: 7880
+rtc:
+  tcp_port: 7881
+  port_range_start: $LK_UDP_START
+  port_range_end: $LK_UDP_END
+  use_external_ip: true
+keys:
+  $(env_get KOKSHA_LIVEKIT_KEY): $(env_get KOKSHA_LIVEKIT_SECRET)
+YAML
+  chmod 600 "$ROOT/livekit.yaml"
+}
+
+write_caddyfile() {
+  local file="$1" app="$2" lk="$3"
+  {
+    echo "# HTTPS for Koksha (written by the installer)."
+    if [ "$(env_get KOKSHA_RELAY)" = on ]; then
+      # Relay (spec 10 §10.4): certificates for pc-….<domain> on demand, only for
+      # servers with an open tunnel (the server answers the ask request).
+      echo "{"
+      echo "	on_demand_tls {"
+      echo "		ask http://$app/relay/v0/allowed"
+      echo "	}"
+      echo "}"
+      echo "https:// {"
+      echo "	tls {"
+      echo "		on_demand"
+      echo "	}"
+      echo "	reverse_proxy $app"
+      echo "}"
+    fi
+    echo "$DOMAIN {"
+    echo "	encode zstd gzip"
+    if [ "$VOICE" = on ]; then
+      echo "	@livekit path /rtc* /twirp*"
+      echo "	reverse_proxy @livekit $lk"
+    fi
+    echo "	reverse_proxy $app"
+    echo "}"
+  } >"$file"
+}
+
+write_compose() {
+  {
+    echo "# Koksha server (written by the installer, which overwrites this file when run again)."
+    echo "services:"
+    echo "  koksha:"
+    if [ -n "$IMAGE" ]; then
+      echo "    image: $IMAGE"
+    else
+      echo "    image: alpine:3"
+      echo "    command: /opt/koksha/koksha-server"
+      echo "    user: \"10001:10001\""
+    fi
+    echo "    restart: unless-stopped"
+    echo "    env_file: .env"
+    echo "    volumes:"
+    [ -n "$IMAGE" ] || echo "      - ./bin:/opt/koksha:ro"
+    echo "      - ./data:/data"
+    echo "    mem_limit: $MEM_LIMIT"
+    if [ "$CADDY" = off ]; then
+      echo "    ports:"
+      echo "      - \"$PORT:3000\""
+    fi
+    if [ "$CADDY" = on ]; then
+      echo "  caddy:"
+      echo "    image: caddy:2-alpine"
+      echo "    restart: unless-stopped"
+      echo "    ports:"
+      echo "      - \"80:80\""
+      echo "      - \"443:443\""
+      echo "      - \"443:443/udp\""
+      echo "    volumes:"
+      echo "      - ./Caddyfile:/etc/caddy/Caddyfile:ro"
+      echo "      - caddy_data:/data"
+      echo "      - caddy_config:/config"
+      echo "    mem_limit: 64m"
+    fi
+    if [ "$VOICE" = on ]; then
+      echo "  livekit:"
+      echo "    image: livekit/livekit-server:latest"
+      echo "    restart: unless-stopped"
+      echo "    command: --config /etc/livekit.yaml"
+      echo "    volumes:"
+      echo "      - ./livekit.yaml:/etc/livekit.yaml:ro"
+      echo "    ports:"
+      [ "$CADDY" = off ] && echo "      - \"7880:7880\""
+      echo "      - \"7881:7881\""
+      echo "      - \"$LK_UDP_START-$LK_UDP_END:$LK_UDP_START-$LK_UDP_END/udp\""
+    fi
+    if [ "$CADDY" = on ]; then
+      echo "volumes:"
+      echo "  caddy_data:"
+      echo "  caddy_config:"
+    fi
+  } >"$ROOT/docker-compose.yml"
+}
+
+write_units() {
+  local dir="$ROOT/systemd"
+  mkdir -p "$dir"
+  cat >"$dir/koksha.service" <<UNIT
+[Unit]
+Description=Koksha server
+After=network-online.target
+
+[Service]
+User=koksha
+EnvironmentFile=$ROOT/.env
+WorkingDirectory=$ROOT
+ExecStart=$ROOT/bin/koksha-server
+Restart=always
+MemoryMax=${MEM_LIMIT^^}
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+  if [ "$VOICE" = on ]; then
+    cat >"$dir/koksha-livekit.service" <<UNIT
+[Unit]
+Description=LiveKit for Koksha
+After=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/livekit-server --config $ROOT/livekit.yaml
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+  fi
+}
+
+save_conf() {
+  {
+    echo "# Choices of the Koksha installer (nothing secret). Changed by installing again."
+    for v in INSTALL_MODE INSTALL_IMAGE INSTALL_BINARY_URL INSTALL_CADDY INSTALL_VOICE INSTALL_PORT INSTALL_MEM_LIMIT \
+      INSTALL_LK_UDP_START INSTALL_LK_UDP_END; do
+      local val
+      case "$v" in
+        INSTALL_MODE) val="$MODE" ;; INSTALL_IMAGE) val="$IMAGE" ;; INSTALL_BINARY_URL) val="$BINARY_URL" ;;
+        INSTALL_CADDY) val="$CADDY" ;; INSTALL_VOICE) val="$VOICE" ;; INSTALL_PORT) val="$PORT" ;;
+        INSTALL_MEM_LIMIT) val="$MEM_LIMIT" ;; INSTALL_LK_UDP_START) val="$LK_UDP_START" ;;
+        INSTALL_LK_UDP_END) val="$LK_UDP_END" ;;
+      esac
+      # shellcheck disable=SC2016 # the file gets ${…} literally
+      printf '[ -n "${%s:-}" ] || %s=%s\n' "$v" "$v" "$(printf '%q' "$val")"
+    done
+  } >"$CONF"
+}
+
+files() {
+  step files
+  mkdir -p "$ROOT"
+  [ "$ACTION" = install ] && save_conf
+  write_env
+  [ "$VOICE" = on ] && write_livekit_config
+  if [ "$MODE" = docker ]; then
+    write_compose
+    [ "$CADDY" = on ] && write_caddyfile "$ROOT/Caddyfile" koksha:3000 livekit:7880
+    [ -z "$DRY_RUN" ] && chown -R 10001:10001 "$ROOT/data"
+  else
+    write_units
+    [ "$CADDY" = on ] && write_caddyfile "$ROOT/Caddyfile" "127.0.0.1:3000" "127.0.0.1:7880"
+  fi
+  return 0
+}
+
+# Downloads the server program: from INSTALL_BINARY_URL or the latest release (with its checksum).
+binary() {
+  if [ "$MODE" = docker ] && [ -n "$IMAGE" ]; then return 0; fi
+  step binary
+  local url="$BINARY_URL" new="$ROOT/bin/koksha-server.new" sum
+  mkdir -p "$ROOT/bin"
+  if [ -z "$url" ]; then
+    case "$(uname -m)" in
+      x86_64) url="$RELEASES/koksha-server-linux-x86_64" ;;
+      aarch64) url="$RELEASES/koksha-server-linux-aarch64" ;;
+      *) fail "no ready program for the processor $(uname -m), set INSTALL_BINARY_URL" ;;
+    esac
+  fi
+  run curl -fsSL --retry 3 -o "$new" "$url" || fail "could not download $url"
+  if [ -z "$BINARY_URL" ] && [ -z "$DRY_RUN" ]; then
+    sum="$(curl -fsSL --retry 3 "$url.sha256" | cut -d' ' -f1)" || fail "could not download $url.sha256"
+    echo "$sum  $new" | sha256sum -c --quiet - || fail "the downloaded program is damaged"
+  fi
+  run chmod 755 "$new"
+  run mv "$new" "$ROOT/bin/koksha-server"
+}
+
+# Opens the ports if ufw is on.
+firewall() {
+  [ -z "$DRY_RUN" ] && command -v ufw >/dev/null && grep -q "Status: active" <<<"$(ufw status)" || return 0
+  if [ "$CADDY" = on ]; then ufw allow 80/tcp; ufw allow 443; else ufw allow "$PORT/tcp"; fi
+  if [ "$VOICE" = on ]; then
+    ufw allow 7881/tcp
+    ufw allow "$LK_UDP_START:$LK_UDP_END/udp"
+    [ "$CADDY" = on ] || ufw allow 7880/tcp
+  fi
+}
+
+start() {
+  step start
+  firewall >/dev/null
+  if [ "$MODE" = docker ]; then
+    run docker compose -f "$ROOT/docker-compose.yml" pull -q
+    run docker compose -f "$ROOT/docker-compose.yml" up -d --remove-orphans --force-recreate
+  else
+    id koksha >/dev/null 2>&1 || run useradd --system --home "$ROOT" --shell /usr/sbin/nologin koksha
+    run chown -R koksha: "$ROOT/data"
+    run cp "$ROOT"/systemd/*.service /etc/systemd/system/
+    if [ "$CADDY" = on ]; then
+      run cp "$ROOT/Caddyfile" /etc/caddy/Caddyfile
+      run systemctl reload-or-restart caddy
+    fi
+    run systemctl daemon-reload
+    run systemctl enable --now koksha
+    run systemctl restart koksha
+    [ "$VOICE" = on ] && run systemctl enable --now koksha-livekit
+  fi
+  return 0
+}
+
+# Waits until the server answers from outside (Caddy may take a minute to get a certificate).
+wait_ready() {
+  step wait
+  [ -z "$DRY_RUN" ] || return 0
+  local url
+  url="$(env_get KOKSHA_PUBLIC_URL)/api/info"
+  for _ in $(seq 1 60); do
+    if curl -fsS --max-time 5 "$url" >/dev/null 2>&1; then return 0; fi
+    sleep 3
+  done
+  fail "the server did not answer at $url within 3 minutes"
+}
+
+result() {
+  step "done"
+  local invite
+  invite="$(env_get KOKSHA_INVITE_CODE)"
+  printf 'INSTALL_RESULT {"url":%s,"domain":%s,"registration":%s,"invite":%s,"calls":%s}\n' \
+    "$(json_str "$(env_get KOKSHA_PUBLIC_URL)")" "$(json_str "$DOMAIN")" \
+    "$(json_str "$(env_get KOKSHA_REGISTRATION)")" "$(json_str "$invite")" \
+    "$([ -n "$(env_get KOKSHA_LIVEKIT_URL)" ] && echo true || echo false)"
+}
+
+backup() {
+  step backup
+  local dir="$ROOT/backups" file
+  file="$dir/koksha-$(date +%Y%m%d-%H%M%S).tar.gz"
+  mkdir -p "$dir"
+  # The SQLite database is copied consistently only while the server is stopped.
+  if [ "$MODE" = docker ]; then
+    run docker compose -f "$ROOT/docker-compose.yml" stop koksha
+  else
+    run systemctl stop koksha
+  fi
+  tar -czf "$file" -C "$ROOT" data .env
+  if [ "$MODE" = docker ]; then
+    run docker compose -f "$ROOT/docker-compose.yml" start koksha
+  else
+    run systemctl start koksha
+  fi
+  chmod 600 "$file"
+  step "done"
+  printf 'INSTALL_RESULT {"backup":%s,"size":%s}\n' "$(json_str "$file")" "$(stat -c %s "$file")"
+}
+
+case "$ACTION" in
+  install) check; deps; files; binary; start; wait_ready; result ;;
+  update) check; files; binary; start; wait_ready; result ;;
+  backup) check; backup ;;
+  status) check; wait_ready; result ;;
+  *) fail "INSTALL_ACTION: install, update, backup or status" ;;
+esac
