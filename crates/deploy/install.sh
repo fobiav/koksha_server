@@ -56,9 +56,8 @@ env_set() {
   mv "$tmp" "$ROOT/.env"
 }
 
-public_url() {
-  if [ "$CADDY" = on ]; then echo "https://$DOMAIN"; else echo "http://$DOMAIN:$PORT"; fi
-}
+# Your own proxy reaches the server here: a proxy in Docker cannot use 127.0.0.1.
+proxy_host() { if [ "$MODE" = docker ]; then echo 172.17.0.1; else echo 127.0.0.1; fi; }
 
 # Who listens on a port: the program's name, "?" if unknown, nothing if the port is free.
 port_owner() {
@@ -142,13 +141,11 @@ write_env() {
   env_default KOKSHA_DATA_DIR "$data"
   env_default KOKSHA_NAME "$NAME"
   env_default KOKSHA_DOMAIN "$DOMAIN"
-  env_default KOKSHA_PUBLIC_URL "$(public_url)"
+  env_default KOKSHA_PUBLIC_URL "https://$DOMAIN"
   env_default KOKSHA_REGISTRATION "$REGISTRATION"
   [ "$REGISTRATION" = invite ] && env_default KOKSHA_INVITE_CODE "$(rand 6)"
   if [ "$VOICE" = on ]; then
-    local scheme="wss"
-    [ "$CADDY" = on ] || scheme="ws"
-    env_default KOKSHA_LIVEKIT_URL "$scheme://$DOMAIN"
+    env_default KOKSHA_LIVEKIT_URL "wss://$DOMAIN"
     env_default KOKSHA_LIVEKIT_KEY "kok$(rand 6)"
     env_default KOKSHA_LIVEKIT_SECRET "$(rand 24)"
   fi
@@ -330,6 +327,8 @@ files() {
     write_units
     [ "$CADDY" = on ] && write_caddyfile "$ROOT/Caddyfile" "127.0.0.1:3000" "127.0.0.1:7880"
   fi
+  # Nothing reads this file: it is a ready example for your own proxy.
+  [ "$CADDY" = off ] && write_caddyfile "$ROOT/proxy.Caddyfile" "$(proxy_host):$PORT" "$(proxy_host):7880"
   return 0
 }
 
@@ -358,11 +357,10 @@ binary() {
 # Opens the ports if ufw is on.
 firewall() {
   [ -z "$DRY_RUN" ] && command -v ufw >/dev/null && grep -q "Status: active" <<<"$(ufw status)" || return 0
-  if [ "$CADDY" = on ]; then ufw allow 80/tcp; ufw allow 443; else ufw allow "$PORT/tcp"; fi
+  if [ "$CADDY" = on ]; then ufw allow 80/tcp; ufw allow 443; fi
   if [ "$VOICE" = on ]; then
     ufw allow 7881/tcp
     ufw allow "$LK_UDP_START:$LK_UDP_END/udp"
-    [ "$CADDY" = on ] || ufw allow 7880/tcp
   fi
 }
 
@@ -389,11 +387,13 @@ start() {
 }
 
 # Waits until the server answers from outside (Caddy may take a minute to get a certificate).
+# Behind your own proxy it is asked directly: the proxy may be set up later.
 wait_ready() {
   step wait
   [ -z "$DRY_RUN" ] || return 0
   local url
   url="$(env_get KOKSHA_PUBLIC_URL)/api/info"
+  [ "$CADDY" = on ] || url="http://127.0.0.1:$PORT/api/info"
   for _ in $(seq 1 60); do
     if curl -fsS --max-time 5 "$url" >/dev/null 2>&1; then return 0; fi
     sleep 3
