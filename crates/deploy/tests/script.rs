@@ -113,6 +113,10 @@ fn simple_install_update_backup() {
         .expect("key");
     assert!(read(&root, "livekit.yaml").contains(&format!("{key}: ")));
 
+    // The nightly update is on by default.
+    assert!(read(&root, "systemd/koksha-update.timer").contains("OnCalendar="));
+    assert!(read(&root, "autoupdate.sh").contains("INSTALL_ACTION=auto"));
+
     // Update: settings and the invite code stay, installation choices come from install.conf.
     let (events, ok) = run(&job(Action::Update, None, &root));
     assert!(ok, "{events:?}");
@@ -146,6 +150,7 @@ fn advanced_without_caddy_and_voice() {
     let mut opts = InstallOptions::simple("chat.example.org");
     opts.caddy = false;
     opts.voice = false;
+    opts.auto_update = false;
     opts.port = 8080;
     opts.registration = "open".into();
     opts.settings = vec![
@@ -161,6 +166,7 @@ fn advanced_without_caddy_and_voice() {
     assert!(compose.contains("\"8080:3000\""));
     assert!(!compose.contains("caddy") && !compose.contains("livekit"));
     assert!(!root.join("Caddyfile").exists());
+    assert!(!root.join("autoupdate.sh").exists());
     let example = read(&root, "proxy.Caddyfile");
     assert!(example.contains("chat.example.org {\n") && example.contains("172.17.0.1:8080"));
     let env = read(&root, ".env");
@@ -274,4 +280,103 @@ fn errors_are_reported() {
         )
     );
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The nightly update for real, with stand-ins for `curl`, `systemctl`, `docker` and `id`. The
+/// "server" answers if its program says `good`; starting it changes the database.
+#[test]
+fn nightly_update_and_return() {
+    for mode in [Mode::Systemd, Mode::Docker] {
+        let root = temp_root("auto");
+        let mut opts = InstallOptions::simple("chat.example.org");
+        opts.mode = mode;
+        let (events, ok) = run(&job(Action::Install, Some(opts), &root));
+        assert!(ok, "{events:?}");
+        let release = root.join("published");
+        let fake = root.join("fake");
+        for dir in [&release, &fake, &root.join("bin")] {
+            std::fs::create_dir_all(dir).expect("dir");
+        }
+        let r = root.display();
+        let start = format!("cat {r}/bin/koksha-server >>{r}/data/koksha.db");
+        let ready = format!("grep -q good {r}/bin/koksha-server");
+        for (name, text) in [
+            ("id", "echo 0".to_owned()),
+            ("uname", "echo x86_64".to_owned()),
+            ("systemctl", format!("[ \"$1\" != start ] || {start}")),
+            (
+                "docker",
+                format!("case \"$*\" in *' start '*) {start};; *' exec '*) {ready};; esac"),
+            ),
+            (
+                "curl",
+                format!(
+                    "for a; do\ncase \"$a\" in\n*/api/info) {ready}; exit;;\n\
+                     http*) f={r}/published/${{a##*/}};;\nesac\n\
+                     [ \"$p\" = -o ] && out=$a\np=$a\ndone\n\
+                     if [ -n \"$out\" ]; then cp \"$f\" \"$out\"; else cat \"$f\"; fi"
+                ),
+            ),
+        ] {
+            let path = fake.join(name);
+            std::fs::write(&path, format!("#!/bin/sh\n{text}\n")).expect("fake");
+            let chmod = Command::new("chmod").arg("755").arg(&path).status();
+            assert!(chmod.expect("chmod").success());
+        }
+        let publish = |text: &str| {
+            let file = "koksha-server-linux-x86_64";
+            std::fs::write(release.join(file), text).expect("release");
+            let sum = Command::new("sha256sum")
+                .arg(file)
+                .current_dir(&release)
+                .output()
+                .expect("sha256sum");
+            std::fs::write(release.join(format!("{file}.sha256")), sum.stdout).expect("sum");
+        };
+        let script = format!(
+            "export PATH='{}':\"$PATH\" INSTALL_WAIT=0 INSTALL_DRY_RUN=\n{}",
+            fake.display(),
+            job(Action::Update, None, &root).script().replacen(
+                "INSTALL_ACTION='update'",
+                "INSTALL_ACTION='auto'",
+                1
+            )
+        );
+        std::fs::write(root.join("bin/koksha-server"), "good 1\n").expect("program");
+        std::fs::write(root.join("data/koksha.db"), "db\n").expect("db");
+
+        // The new release does not start: the program and the database are as before.
+        publish("bad 2\n");
+        let (events, ok) = run_script(&script);
+        assert!(!ok);
+        assert!(
+            events.iter().any(|e| matches!(
+                e,
+                Event::Error { message, .. } if message.contains("previous one is back")
+            )),
+            "{events:?}"
+        );
+        assert_eq!(read(&root, "bin/koksha-server"), "good 1\n");
+        assert_eq!(read(&root, "data/koksha.db"), "db\ngood 1\n");
+
+        // The same release is not tried again.
+        let (events, ok) = run_script(&script);
+        assert!(ok, "{events:?}");
+        assert_eq!(steps(&events), ["check", "binary"]);
+
+        // The next one works and is installed once.
+        publish("good 3\n");
+        let (events, ok) = run_script(&script);
+        assert!(ok, "{events:?}");
+        assert_eq!(
+            steps(&events),
+            ["check", "binary", "backup", "start", "wait", "done"]
+        );
+        assert_eq!(read(&root, "bin/koksha-server"), "good 3\n");
+        assert_eq!(read(&root, "data/koksha.db"), "db\ngood 1\ngood 3\n");
+        let (events, ok) = run_script(&script);
+        assert!(ok, "{events:?}");
+        assert_eq!(steps(&events), ["check", "binary"]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

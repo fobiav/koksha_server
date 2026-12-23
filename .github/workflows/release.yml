@@ -56,6 +56,10 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+      # The nightly update of a server starts with this script (docs/spec/08-install.md 8.3).
+      - run: |
+          cp crates/deploy/install.sh dist/
+          cd dist && sha256sum install.sh > install.sh.sha256
       - env:
           GH_TOKEN: ${{ github.token }}
         run: |

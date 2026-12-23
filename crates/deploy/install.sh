@@ -19,19 +19,20 @@ if [ "${INSTALL_ACTION:-install}" != install ] && [ -f "$CONF" ]; then
   . "$CONF"
 fi
 
-ACTION="${INSTALL_ACTION:-install}"          # install | update | backup | status
+ACTION="${INSTALL_ACTION:-install}"          # install | update | auto | backup | status
 ROOT="${INSTALL_ROOT:-/opt/koksha}"
 MODE="${INSTALL_MODE:-docker}"               # docker | systemd
 DOMAIN="${INSTALL_DOMAIN:-}"
 NAME="${INSTALL_NAME:-Koksha}"
 REGISTRATION="${INSTALL_REGISTRATION:-invite}"
-RELEASES="https://github.com/fobiav/koksha_server/releases/latest/download"
+RELEASES="${INSTALL_RELEASES:-https://github.com/fobiav/koksha_server/releases/latest/download}"
 BINARY_URL="${INSTALL_BINARY_URL:-}"         # empty: the latest release for this processor
 IMAGE="${INSTALL_IMAGE:-}"                   # your own Docker image instead of the release
 CADDY="${INSTALL_CADDY:-on}"                 # on: HTTPS through Caddy; off: your own proxy
 VOICE="${INSTALL_VOICE:-on}"                 # on: LiveKit for calls
 PORT="${INSTALL_PORT:-3000}"                 # server port on the host when INSTALL_CADDY=off
 MEM_LIMIT="${INSTALL_MEM_LIMIT:-150m}"
+AUTO_UPDATE="${INSTALL_AUTO_UPDATE:-on}"     # on: check for a new release every night
 LK_UDP_START="${INSTALL_LK_UDP_START:-50000}"
 LK_UDP_END="${INSTALL_LK_UDP_END:-50100}"
 DRY_RUN="${INSTALL_DRY_RUN:-}"               # 1: only files, no apt/docker/systemctl
@@ -299,13 +300,13 @@ save_conf() {
   {
     echo "# Choices of the Koksha installer (nothing secret). Changed by installing again."
     for v in INSTALL_MODE INSTALL_IMAGE INSTALL_BINARY_URL INSTALL_CADDY INSTALL_VOICE INSTALL_PORT INSTALL_MEM_LIMIT \
-      INSTALL_LK_UDP_START INSTALL_LK_UDP_END; do
+      INSTALL_LK_UDP_START INSTALL_LK_UDP_END INSTALL_AUTO_UPDATE; do
       local val
       case "$v" in
         INSTALL_MODE) val="$MODE" ;; INSTALL_IMAGE) val="$IMAGE" ;; INSTALL_BINARY_URL) val="$BINARY_URL" ;;
         INSTALL_CADDY) val="$CADDY" ;; INSTALL_VOICE) val="$VOICE" ;; INSTALL_PORT) val="$PORT" ;;
         INSTALL_MEM_LIMIT) val="$MEM_LIMIT" ;; INSTALL_LK_UDP_START) val="$LK_UDP_START" ;;
-        INSTALL_LK_UDP_END) val="$LK_UDP_END" ;;
+        INSTALL_LK_UDP_END) val="$LK_UDP_END" ;; INSTALL_AUTO_UPDATE) val="$AUTO_UPDATE" ;;
       esac
       # shellcheck disable=SC2016 # the file gets ${…} literally
       printf '[ -n "${%s:-}" ] || %s=%s\n' "$v" "$v" "$(printf '%q' "$val")"
@@ -332,26 +333,86 @@ files() {
   return 0
 }
 
-# Downloads the server program: from INSTALL_BINARY_URL or the latest release (with its checksum).
-binary() {
-  if [ "$MODE" = docker ] && [ -n "$IMAGE" ]; then return 0; fi
-  step binary
+# Downloads the server program to bin/koksha-server.new: from INSTALL_BINARY_URL or the latest
+# release (with its checksum).
+download() {
   local url="$BINARY_URL" new="$ROOT/bin/koksha-server.new" sum
   mkdir -p "$ROOT/bin"
-  if [ -z "$url" ]; then
-    case "$(uname -m)" in
-      x86_64) url="$RELEASES/koksha-server-linux-x86_64" ;;
-      aarch64) url="$RELEASES/koksha-server-linux-aarch64" ;;
-      *) fail "no ready program for the processor $(uname -m), set INSTALL_BINARY_URL" ;;
-    esac
-  fi
+  [ -n "$url" ] || url="$RELEASES/$(release_file)"
   run curl -fsSL --retry 3 -o "$new" "$url" || fail "could not download $url"
   if [ -z "$BINARY_URL" ] && [ -z "$DRY_RUN" ]; then
     sum="$(curl -fsSL --retry 3 "$url.sha256" | cut -d' ' -f1)" || fail "could not download $url.sha256"
     echo "$sum  $new" | sha256sum -c --quiet - || fail "the downloaded program is damaged"
   fi
   run chmod 755 "$new"
-  run mv "$new" "$ROOT/bin/koksha-server"
+}
+
+# The name of the released program for this processor.
+release_file() {
+  case "$(uname -m)" in
+    x86_64) echo koksha-server-linux-x86_64 ;;
+    aarch64) echo koksha-server-linux-aarch64 ;;
+    *) echo "koksha-server-linux-$(uname -m)" ;;
+  esac
+}
+
+binary() {
+  if [ "$MODE" = docker ] && [ -n "$IMAGE" ]; then return 0; fi
+  step binary
+  if [ -z "$BINARY_URL" ]; then
+    case "$(uname -m)" in x86_64 | aarch64) ;; *) fail "no ready program for the processor $(uname -m), set INSTALL_BINARY_URL" ;; esac
+  fi
+  download
+  run mv "$ROOT/bin/koksha-server.new" "$ROOT/bin/koksha-server"
+}
+
+# Automatic updates are only for the released program: an own image or address is updated by hand.
+auto_enabled() { [ "$AUTO_UPDATE" = on ] && [ -z "$IMAGE" ] && [ -z "$BINARY_URL" ]; }
+
+# Turns the nightly check on or off. The timer runs autoupdate.sh, which takes this script from
+# the latest release and runs its `auto` action, so the script itself stays fresh too.
+schedule() {
+  local dir="$ROOT/systemd" name=koksha-update
+  if ! auto_enabled; then
+    [ ! -f "$dir/$name.timer" ] || run systemctl disable --now "$name.timer"
+    return 0
+  fi
+  mkdir -p "$dir" "$ROOT/release"
+  cat >"$ROOT/autoupdate.sh" <<SCRIPT
+#!/usr/bin/env bash
+# Updates the Koksha server if there is a new release (written by the installer).
+set -euo pipefail
+cd "$ROOT/release"
+curl -fsSL --retry 3 -o install.sh "$RELEASES/install.sh"
+curl -fsSL --retry 3 -o install.sh.sha256 "$RELEASES/install.sh.sha256"
+sha256sum -c --quiet install.sh.sha256
+INSTALL_ACTION=auto INSTALL_ROOT="$ROOT" bash install.sh
+SCRIPT
+  chmod 755 "$ROOT/autoupdate.sh"
+  cat >"$dir/$name.service" <<UNIT
+[Unit]
+Description=Update of the Koksha server
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=$ROOT/autoupdate.sh
+UNIT
+  cat >"$dir/$name.timer" <<UNIT
+[Unit]
+Description=Nightly update check of the Koksha server
+
+[Timer]
+OnCalendar=*-*-* 03:00
+RandomizedDelaySec=2h
+
+[Install]
+WantedBy=timers.target
+UNIT
+  run cp "$dir/$name.service" "$dir/$name.timer" /etc/systemd/system/
+  run systemctl daemon-reload
+  run systemctl enable --now "$name.timer"
 }
 
 # Opens the ports if ufw is on.
@@ -411,32 +472,88 @@ result() {
     "$([ -n "$(env_get KOKSHA_LIVEKIT_URL)" ] && echo true || echo false)"
 }
 
+# Stops or starts only the server; Caddy and LiveKit keep working.
+app() {
+  if [ "$MODE" = docker ]; then
+    run docker compose -f "$ROOT/docker-compose.yml" "$1" koksha
+  else
+    run systemctl "$1" koksha
+  fi
+}
+
 backup() {
   step backup
   local dir="$ROOT/backups" file
   file="$dir/koksha-$(date +%Y%m%d-%H%M%S).tar.gz"
   mkdir -p "$dir"
   # The SQLite database is copied consistently only while the server is stopped.
-  if [ "$MODE" = docker ]; then
-    run docker compose -f "$ROOT/docker-compose.yml" stop koksha
-  else
-    run systemctl stop koksha
-  fi
+  app stop
   tar -czf "$file" -C "$ROOT" data .env
-  if [ "$MODE" = docker ]; then
-    run docker compose -f "$ROOT/docker-compose.yml" start koksha
-  else
-    run systemctl start koksha
-  fi
+  app start
   chmod 600 "$file"
   step "done"
   printf 'INSTALL_RESULT {"backup":%s,"size":%s}\n' "$(json_str "$file")" "$(stat -c %s "$file")"
 }
 
+# Whether the server itself answers (without Caddy and the network), within a minute and a half.
+app_ready() {
+  local port=3000
+  if [ "$CADDY" = off ]; then port="$PORT"; fi
+  for _ in $(seq 1 30); do
+    if [ "$MODE" = docker ]; then
+      docker compose -f "$ROOT/docker-compose.yml" exec -T koksha \
+        wget -q -T 5 -O /dev/null http://127.0.0.1:3000/api/info >/dev/null 2>&1 && return 0
+    else
+      curl -fsS --max-time 5 "http://127.0.0.1:$port/api/info" >/dev/null 2>&1 && return 0
+    fi
+    sleep "${INSTALL_WAIT:-3}"
+  done
+  return 1
+}
+
+# The nightly update: only the program is replaced. The database and the program are copied first;
+# if the new program does not answer, both are put back, and this release is not tried again.
+# Nothing is deleted here: the changed database is moved to backups/failed-update.
+auto() {
+  local bin="$ROOT/bin/koksha-server" failed="$ROOT/bin/failed.sha256" copy="$ROOT/backups/before-update.tar"
+  local new files
+  if ! auto_enabled; then echo "automatic updates are off"; return 0; fi
+  step binary
+  new="$(curl -fsSL --retry 3 "$RELEASES/$(release_file).sha256" | cut -d' ' -f1)" || fail "could not download the checksum"
+  if [ "$new" = "$(sha256sum "$bin" | cut -d' ' -f1)" ]; then echo "the latest release is installed"; return 0; fi
+  if [ "$new" = "$(cat "$failed" 2>/dev/null || true)" ]; then echo "this release did not start last time"; return 0; fi
+  download
+  step backup
+  mkdir -p "$ROOT/backups"
+  touch "$copy"
+  chmod 600 "$copy"
+  app stop
+  files=("$ROOT"/data/koksha.db*)
+  if ! tar --numeric-owner -cf "$copy" -C "$ROOT" bin/koksha-server "${files[@]/#"$ROOT/"/}"; then
+    app start
+    fail "could not copy the database, the server was not updated"
+  fi
+  step start
+  mv "$bin.new" "$bin"
+  app start || true
+  step wait
+  if ! app_ready; then
+    echo "$new" >"$failed"
+    app stop || true
+    mkdir -p "$ROOT/backups/failed-update"
+    mv -f "$ROOT"/data/koksha.db* "$ROOT/backups/failed-update/"
+    tar --numeric-owner -xpf "$copy" -C "$ROOT"
+    app start
+    fail "the new release did not start, the previous one is back"
+  fi
+  result
+}
+
 case "$ACTION" in
-  install) check; deps; files; binary; start; wait_ready; result ;;
-  update) check; files; binary; start; wait_ready; result ;;
+  install) check; deps; files; binary; start; schedule; wait_ready; result ;;
+  update) check; files; binary; start; schedule; wait_ready; result ;;
+  auto) check; auto ;;
   backup) check; backup ;;
   status) check; wait_ready; result ;;
-  *) fail "INSTALL_ACTION: install, update, backup or status" ;;
+  *) fail "INSTALL_ACTION: install, update, auto, backup or status" ;;
 esac
