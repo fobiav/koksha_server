@@ -1,9 +1,9 @@
 //! Backup server (spec 09 §9.3): own mirror on another server, mirrors of others here and restoring
 //! an account from a mirror.
 
-use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::{Method, StatusCode};
+use axum::{Extension, Json};
 use koksha_proto::account::SetBackupServerRequest;
 use koksha_proto::auth::{KdfParams, PreloginResponse};
 use koksha_proto::encoding::b64_encode;
@@ -13,10 +13,11 @@ use koksha_proto::migration::{
 };
 use koksha_proto::user::{address, normalize_username, split_address};
 
-use super::auth::{DUMMY_HASH, auth_secret, rate, verify_secret};
+use super::auth::{DUMMY_HASH, auth_secret, guess_rate};
 use super::extract::{ApiJson, CurrentUser, Signed};
 use super::{ApiResult, AppError};
 use crate::AppState;
+use crate::client_ip::ClientIp;
 use crate::clock::now_ms;
 use crate::crypto::hmac_prefix;
 use crate::federation::pct;
@@ -240,9 +241,13 @@ pub async fn restore_prelogin(
 
 /// The mirror, if the password or the phrase fits. The response time does not reveal whether there
 /// is one.
-pub async fn check_restore(state: &AppState, proof: &RestoreProof) -> ApiResult<Mirror> {
+pub async fn check_restore(
+    state: &AppState,
+    ip: Option<ClientIp>,
+    proof: &RestoreProof,
+) -> ApiResult<Mirror> {
     let user = proof.user.trim().to_ascii_lowercase();
-    rate(state, format!("restore:{user}"))?;
+    guess_rate(state, ip, "restore", &user)?;
     let mirror = state.storage.mirror(&user)?;
     let (secret, stored) = match (&proof.auth_secret, &proof.recovery_auth) {
         (Some(s), None) => (
@@ -261,11 +266,13 @@ pub async fn check_restore(state: &AppState, proof: &RestoreProof) -> ApiResult<
             ));
         }
     };
-    let ok = verify_secret(
-        secret,
-        stored.clone().unwrap_or_else(|| DUMMY_HASH.to_owned()),
-    )
-    .await?;
+    let ok = state
+        .passwords
+        .verify(
+            secret,
+            stored.clone().unwrap_or_else(|| DUMMY_HASH.to_owned()),
+        )
+        .await?;
     match mirror {
         Some(m) if ok && stored.is_some() => Ok(m),
         _ => Err(AppError::unauthorized(
@@ -277,9 +284,10 @@ pub async fn check_restore(state: &AppState, proof: &RestoreProof) -> ApiResult<
 /// `POST /api/v0/auth/restore/begin`: a copy of the key and data by the password or the phrase.
 pub async fn restore_begin(
     State(state): State<AppState>,
+    ip: Option<Extension<ClientIp>>,
     ApiJson(proof): ApiJson<RestoreProof>,
 ) -> ApiResult<Json<RestoreBeginResponse>> {
-    let m = check_restore(&state, &proof).await?;
+    let m = check_restore(&state, ip.map(|Extension(ip)| ip), &proof).await?;
     let by_phrase = proof.recovery_auth.is_some();
     Ok(Json(RestoreBeginResponse {
         key_backup: (!by_phrase).then(|| m.key_backup.clone()),

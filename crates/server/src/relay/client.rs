@@ -1,9 +1,11 @@
 //! The PC server's side (spec 10 §10.4): keep a tunnel to the relay and answer requests from it
 //! with the ordinary router. Reconnect when the link is lost.
 
+use std::net::SocketAddr;
 use std::time::Duration;
 
-use axum::Router;
+use axum::extract::ConnectInfo;
+use axum::{Extension, Router};
 use hyper_util::rt::TokioIo;
 use hyper_util::service::TowerToHyperService;
 use koksha_proto::ServerInfo;
@@ -75,6 +77,9 @@ async fn connect_once(state: &AppState, router: Router, via: &str) -> Result<(),
         .map_err(|e| e.to_string())?;
     tracing::info!(%via, "relay: tunnel opened");
     let (_opener, mut inbound, task) = mux::spawn(WsIo::new(ws), yamux::Mode::Server);
+    // The relay names the client's address in `X-Forwarded-For`, like a web server nearby.
+    let relay = SocketAddr::from(([127, 0, 0, 1], 0));
+    let router = router.layer(Extension(ConnectInfo(relay)));
     while let Some(stream) = inbound.recv().await {
         let service = TowerToHyperService::new(router.clone());
         tokio::spawn(async move {

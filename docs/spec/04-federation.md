@@ -128,5 +128,5 @@ Direct chats:
 ## 4.7 Safety and load
 
 - A server accepts a room event only from the owner of the room (groups) or from the sender's server (direct chats), and only if `sender` belongs to the source server.
-- Requests of one server are limited per minute and by body size.
+- Requests of one server and of one address are limited, and so is the number of servers seen for the first time ([06-conventions.md](06-conventions.md) §6.6).
 - An administrator can block a server or switch to the "only allowed" mode.

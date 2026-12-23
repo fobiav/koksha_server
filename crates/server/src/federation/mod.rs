@@ -299,6 +299,17 @@ impl Federation {
         }
     }
 
+    /// The domain a request claims to come from, before its signature is checked.
+    pub fn claimed_origin(headers: &HeaderMap) -> Option<String> {
+        let origin = headers.get(HEADER_ORIGIN)?.to_str().ok()?.trim();
+        (!origin.is_empty()).then(|| origin.to_ascii_lowercase())
+    }
+
+    /// Whether the keys of a server are already at hand.
+    pub fn knows(&self, domain: &str) -> bool {
+        self.inner.resolver.knows(domain)
+    }
+
     pub async fn verify_incoming(
         &self,
         method: &Method,

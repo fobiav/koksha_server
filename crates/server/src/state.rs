@@ -23,6 +23,8 @@ pub struct AppState {
     pub policy: Policy,
     pub events: EventBus,
     pub limits: RateLimiter,
+    /// The queue of password checks.
+    pub passwords: crate::passwords::Passwords,
     pub files: FileStore,
     pub calls: Calls,
     /// Who is online (spec 03 §3.8).
@@ -70,7 +72,7 @@ impl AppState {
         transport: Arc<dyn Transport>,
     ) -> Result<Self, StorageError> {
         let identity = ServerIdentity::load_or_create(&storage)?;
-        let files = FileStore::new(&config.data_dir);
+        let files = FileStore::new(&config.data_dir, config.disk_reserve_bytes);
         let tunnels = crate::relay::Tunnels::default();
         // A relay contacts its PC servers through the tunnel, not over the internet.
         let transport: Arc<dyn Transport> = match &config.relay {
@@ -100,6 +102,7 @@ impl AppState {
             identity,
             policy: Policy,
             limits: RateLimiter::default(),
+            passwords: crate::passwords::Passwords::default(),
             calls: Calls::default(),
             online: crate::presence::Online::default(),
             tunnels,

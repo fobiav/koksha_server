@@ -235,11 +235,13 @@ pub async fn to_device(
         return Err(AppError::bad_request("too many recipients"));
     }
     // Everything is checked before sending, so that nothing is sent partially.
+    let mut bytes = 0;
     let mut targets = Vec::new();
     let mut remote: BTreeMap<String, FedToDevice> = BTreeMap::new();
     for (address, per_device) in &req.messages {
         for (device_id, content) in per_device {
             check_to_device(device_id, content)?;
+            bytes += content.to_string().len();
         }
         if state.local_name(address.trim()).is_some() {
             let (user, address) = local_user(&state, address)?;
@@ -268,6 +270,7 @@ pub async fn to_device(
                 .insert(address, per_device.clone());
         }
     }
+    super::timeline::stored_rate(&state, me.user_id, bytes)?;
     if !state.storage.remember_txn(
         me.user_id,
         &format!("to-device:{txn_id}"),

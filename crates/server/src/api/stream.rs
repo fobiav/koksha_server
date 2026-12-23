@@ -5,10 +5,10 @@
 
 use std::time::Duration;
 
-use axum::Json;
 use axum::extract::ws::{CloseFrame, Message, Utf8Bytes, WebSocket, WebSocketUpgrade};
 use axum::extract::{Query, State};
 use axum::response::Response;
+use axum::{Extension, Json};
 use koksha_proto::event::{ClientMessage, ServerControl, SyncResponse};
 use koksha_proto::federation::FedEphemeral;
 use koksha_proto::room::Membership;
@@ -20,13 +20,17 @@ use super::extract::{CurrentUser, user_by_token};
 use super::rooms::remote_domains;
 use super::{ApiResult, AppError};
 use crate::AppState;
+use crate::client_ip::ClientIp;
 use crate::policy::UserCtx;
+use crate::ratelimit;
 use crate::storage::{Storage, StorageError, StreamRow};
 
 /// How many stream messages to return at once.
 const PAGE: u32 = 200;
 /// How long to wait for the first message (`auth`) over WebSocket.
 const AUTH_TIMEOUT: Duration = Duration::from_secs(10);
+/// Largest message of a client: they are only sign-in, presence and typing.
+const CLIENT_MESSAGE_MAX: usize = 64 * 1024;
 /// How often to check that the session is still valid.
 const SESSION_CHECK: Duration = Duration::from_secs(60);
 
@@ -77,8 +81,23 @@ pub async fn sync(
 }
 
 /// `GET /api/v0/ws`.
-pub async fn ws(State(state): State<AppState>, upgrade: WebSocketUpgrade) -> Response {
-    upgrade.on_upgrade(move |socket| async move {
+pub async fn ws(
+    State(state): State<AppState>,
+    ip: Option<Extension<ClientIp>>,
+    upgrade: WebSocketUpgrade,
+) -> ApiResult<Response> {
+    let place = match ip {
+        Some(Extension(ip)) => Some(
+            state
+                .limits
+                .hold(&format!("ws:{ip}"), ratelimit::STREAMS_AT_ONCE)
+                .ok_or(AppError::RateLimited(60))?,
+        ),
+        None => None,
+    };
+    let upgrade = upgrade.max_message_size(CLIENT_MESSAGE_MAX);
+    Ok(upgrade.on_upgrade(move |socket| async move {
+        let _place = place;
         let mut socket = socket;
         if let Err(reason) = run(&state, &mut socket).await {
             let _ = socket
@@ -88,7 +107,7 @@ pub async fn ws(State(state): State<AppState>, upgrade: WebSocketUpgrade) -> Res
                 })))
                 .await;
         }
-    })
+    }))
 }
 
 async fn send_json<T: serde::Serialize>(socket: &mut WebSocket, value: &T) -> Result<(), String> {

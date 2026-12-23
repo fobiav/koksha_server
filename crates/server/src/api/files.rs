@@ -41,12 +41,10 @@ pub async fn upload(
         )));
     }
     let quota = state.config.file_quota_bytes;
-    let used = if quota > 0 {
-        state.storage.files_used(me.user_id)?
-    } else {
-        0
+    let fits = |size: u64| -> ApiResult<bool> {
+        Ok(quota == 0 || state.storage.files_used(me.user_id)?.saturating_add(size) <= quota)
     };
-    if quota > 0 && used.saturating_add(declared.unwrap_or(1)) > quota {
+    if !fits(declared.unwrap_or(1))? {
         return Err(over_quota(quota));
     }
     let stored = state
@@ -57,14 +55,13 @@ pub async fn upload(
             FileError::TooLarge => {
                 AppError::bad_request(format!("the file is larger than {} MB", max / 1024 / 1024))
             }
+            FileError::NoSpace => AppError::forbidden(e.to_string()),
             FileError::Empty => AppError::bad_request("empty file"),
             FileError::Body(e) => AppError::bad_request(format!("upload interrupted: {e}")),
             FileError::Io(e) => AppError::Internal(format!("file: {e}")),
         })?;
-    if quota > 0
-        && used.saturating_add(stored.size) > quota
-        && state.storage.file_size(&stored.id)?.is_none()
-    {
+    // Counted anew: other uploads of the same person could have ended meanwhile.
+    if !fits(stored.size)? && state.storage.file_size(&stored.id)?.is_none() {
         if state.storage.cached_file(&stored.id, now_ms())?.is_none() {
             let _ = state.files.remove(&stored.id).await;
         }

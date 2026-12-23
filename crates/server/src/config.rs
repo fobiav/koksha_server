@@ -47,6 +47,8 @@ pub struct Config {
     pub file_max_bytes: u64,
     /// How many bytes of files one person can upload; 0 — no limit.
     pub file_quota_bytes: u64,
+    /// Free disk space that files never take, bytes.
+    pub disk_reserve_bytes: u64,
     /// STUN servers `host:port` for P2P file transfer (spec 03 §3.11).
     pub stun: Vec<String>,
     /// Names of server administrators; empty — the first registered user.
@@ -134,6 +136,13 @@ impl Config {
             .ok()
             .filter(|&n| n <= 1_048_576)
             .ok_or_else(|| bad(FILE_QUOTA_MB, "a number from 0 to 1048576 expected"))?;
+
+        let disk_reserve_mb: u64 = get(DISK_RESERVE_MB)
+            .trim()
+            .parse()
+            .ok()
+            .filter(|&n| n <= 1_048_576)
+            .ok_or_else(|| bad(DISK_RESERVE_MB, "a number from 0 to 1048576 expected"))?;
 
         let stun: Vec<String> = get(STUN)
             .split(',')
@@ -268,6 +277,7 @@ impl Config {
             invite_code,
             file_max_bytes: file_max_mb * 1024 * 1024,
             file_quota_bytes: file_quota_mb * 1024 * 1024,
+            disk_reserve_bytes: disk_reserve_mb * 1024 * 1024,
             stun,
             admins,
             telegram_token,
@@ -314,6 +324,8 @@ impl Config {
         let mut c = Self::from_lookup(|_| None).expect("default values are valid");
         c.data_dir = data_dir;
         c.domain = "test.local".into();
+        // Tests do not depend on the free space of the machine.
+        c.disk_reserve_bytes = 0;
         // Tests do not use the real network.
         c.seeds = Vec::new();
         c

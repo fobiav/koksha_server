@@ -91,11 +91,14 @@ pub async fn start(config: Config) -> Result<Running, RunError> {
         .direct
         .map(|port| tokio::spawn(crate::direct::run(state.clone(), app.clone(), port)));
     let task = tokio::spawn(async move {
-        let served = axum::serve(listener, app)
-            .with_graceful_shutdown(async {
-                let _ = stopped.await;
-            })
-            .await;
+        let served = axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .with_graceful_shutdown(async {
+            let _ = stopped.await;
+        })
+        .await;
         if let Err(e) = served {
             tracing::error!("server: {e}");
         }

@@ -54,7 +54,7 @@ The installer checks that these ports are free and names the program that holds 
 
 ### If the VPS already has a web server
 
-Ports 80 and 443 can belong to only one program, so Koksha has to work through the web server that is already there. Turn off **Own web server with HTTPS** in the advanced mode of the app (or set `INSTALL_CADDY=off`). The installer then writes a ready example for Caddy to `/opt/koksha/proxy.Caddyfile`: add it to the settings of your web server and reload it. For nginx the rules are the same: `/rtc*` and `/twirp*` go to port 7880, everything else to port 3000, with WebSocket allowed.
+Ports 80 and 443 can belong to only one program, so Koksha has to work through the web server that is already there. Turn off **Own web server with HTTPS** in the advanced mode of the app (or set `INSTALL_CADDY=off`). The installer then writes a ready example for Caddy to `/opt/koksha/proxy.Caddyfile`: add it to the settings of your web server and reload it. For nginx the rules are the same: `/rtc*` and `/twirp*` go to port 7880, everything else to port 3000, with WebSocket allowed and `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`.
 
 ### Remove a server
 

@@ -10,9 +10,12 @@ use serde::de::DeserializeOwned;
 
 use super::AppError;
 use crate::AppState;
+use crate::client_ip::ClientIp;
 use crate::clock::now_ms;
 use crate::crypto::sha256_b64;
+use crate::federation::Federation;
 use crate::policy::UserCtx;
+use crate::ratelimit;
 
 /// A JSON request body.
 pub struct ApiJson<T>(pub T);
@@ -46,16 +49,50 @@ impl<T: DeserializeOwned> FromRequest<AppState> for Signed<T> {
             .get::<OriginalUri>()
             .map_or_else(|| parts.uri.clone(), |u| u.0.clone());
         let path_and_query = uri.path_and_query().map_or("/", |p| p.as_str());
+        let ip = ClientIp::of(&parts.extensions);
+        // Before reading the body: the sender is not known yet, only its address.
+        let _place = match ip {
+            Some(ip) => {
+                let key = format!("fed-ip:{ip}");
+                state
+                    .limits
+                    .hit(&key, ratelimit::FEDERATION_ADDRESS)
+                    .map_err(AppError::RateLimited)?;
+                Some(
+                    state
+                        .limits
+                        .hold(&key, ratelimit::FEDERATION_AT_ONCE)
+                        .ok_or(AppError::RateLimited(1))?,
+                )
+            }
+            None => None,
+        };
         let bytes = axum::body::to_bytes(body, FED_BODY_LIMIT)
             .await
             .map_err(|_| AppError::bad_request("the request body is too large"))?;
+        if let (Some(ip), Some(origin)) = (ip, Federation::claimed_origin(&parts.headers))
+            && !state.federation.knows(&origin)
+        {
+            state
+                .limits
+                .hit(&format!("fed-new:{ip}"), ratelimit::NEW_SERVER)
+                .map_err(AppError::RateLimited)?;
+        }
         let origin = state
             .federation
             .verify_incoming(&parts.method, path_and_query, &parts.headers, &bytes)
             .await?;
         state
             .limits
-            .hit(&format!("fed:{origin}"), crate::ratelimit::FEDERATION)
+            .hit(&format!("fed:{origin}"), ratelimit::FEDERATION)
+            .map_err(AppError::RateLimited)?;
+        state
+            .limits
+            .spend(
+                &format!("fed-bytes:{origin}"),
+                bytes.len(),
+                ratelimit::FEDERATION_BYTES,
+            )
             .map_err(AppError::RateLimited)?;
         let json: &[u8] = if bytes.is_empty() { b"null" } else { &bytes };
         let body = serde_json::from_slice(json)
