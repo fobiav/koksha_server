@@ -678,6 +678,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "fs4"
+version = "1.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "77ef21c1191fc66f6f0b6d38ce4b22d589e42980abb4e27bb6c94e4ff4076d5a"
+dependencies = [
+ "rustix",
+ "windows-sys 0.101.0",
+]
+
+[[package]]
 name = "futures"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1232,7 +1242,7 @@ dependencies = [
 
 [[package]]
 name = "koksha-deploy"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -1240,7 +1250,7 @@ dependencies = [
 
 [[package]]
 name = "koksha-proto"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "base64 0.23.1",
  "ed25519-dalek",
@@ -1252,13 +1262,14 @@ dependencies = [
 
 [[package]]
 name = "koksha-server"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "argon2",
  "axum",
  "bytes",
  "crab_nat",
  "ed25519-dalek",
+ "fs4",
  "futures-util",
  "getrandom 0.4.4",
  "hmac",

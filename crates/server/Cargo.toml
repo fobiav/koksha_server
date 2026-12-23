@@ -34,7 +34,8 @@ hyper = { version = "1", features = ["http1", "server", "client"] }
 igd-next = { version = "0.18", default-features = false, features = ["aio_tokio"] }
 crab_nat = "0.8"
 netdev = { version = "0.48", default-features = false, features = ["gateway"] }
-sysinfo = { version = "0.39", default-features = false, features = ["system", "disk"] }
+sysinfo = { version = "0.39", default-features = false, features = ["system"] }
+fs4 = { version = "1", default-features = false, features = ["sync"] }
 rustls-acme = { version = "0.15", default-features = false, features = ["ring", "tls12", "webpki-roots", "tokio"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 http-body-util.workspace = true

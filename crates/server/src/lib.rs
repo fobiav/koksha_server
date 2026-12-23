@@ -17,6 +17,7 @@
 
 pub mod api;
 pub mod calls;
+pub mod client_ip;
 pub mod clock;
 pub mod config;
 pub mod crypto;
@@ -25,6 +26,7 @@ pub mod events;
 pub mod federation;
 pub mod files;
 pub mod identity;
+pub mod passwords;
 pub mod policy;
 pub mod presence;
 pub mod ratelimit;

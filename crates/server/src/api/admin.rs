@@ -14,7 +14,7 @@ use koksha_proto::admin::{
     AddServerRequest, KnownServer, KnownServers, ServerSetting, ServerSettings, ServerUser,
     ServerUsers, SetServerSettings, SetServerUser, SettingKind,
 };
-use sysinfo::{Disks, Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 
 use super::extract::{ApiJson, CurrentUser};
 use super::{ApiResult, AppError};
@@ -74,22 +74,14 @@ fn machine(data_dir: &std::path::Path) -> Machine {
         false,
         ProcessRefreshKind::nothing().with_memory(),
     );
-    let data = data_dir
-        .canonicalize()
-        .unwrap_or_else(|_| data_dir.to_owned());
-    // The disk with the data is the longest matching mount point.
-    let disks = Disks::new_with_refreshed_list();
-    let disk = disks
-        .iter()
-        .filter(|d| data.starts_with(d.mount_point()))
-        .max_by_key(|d| d.mount_point().as_os_str().len());
+    let disk = crate::files::disk_space(data_dir).ok();
     Machine {
         cpu: sys.global_cpu_usage(),
         mem_used: sys.used_memory(),
         mem_total: sys.total_memory(),
         mem_app: sys.process(pid).map_or(0, |p| p.memory()),
-        disk_free: disk.map_or(0, |d| d.available_space()),
-        disk_total: disk.map_or(0, |d| d.total_space()),
+        disk_free: disk.map_or(0, |d| d.free),
+        disk_total: disk.map_or(0, |d| d.total),
     }
 }
 

@@ -29,7 +29,9 @@ The client uses `koksha-proto` as a git dependency, so the types of the server a
 | `files.rs` | file bytes are written to disk (`FileStore`: streamed upload, name = SHA-256). Information about files is in `storage/files.rs` |
 | `crypto.rs` | server cryptography is used: random values, tokens, hashes of `auth_secret` (Argon2id), HMAC |
 | `identity.rs` | the server's key and secret are kept (created on the first start, stored in `kv`) |
-| `ratelimit.rs` | the rate of requests is limited (rules are `Limit` constants) |
+| `ratelimit.rs` | the rate and the number of simultaneous requests are limited (rules are constants) |
+| `client_ip.rs` | the address of a client is found out, also behind a web server or a relay; the outermost layer of the router |
+| `passwords.rs` | Argon2 runs, a couple at a time |
 | `clock.rs` | the current time is taken (`now_ms`) |
 | `calls.rs` | it is tracked who is in calls (in memory; a scheduled task removes silent devices). LiveKit tokens are in `crypto.rs`, handlers in `api/calls.rs` |
 | `api/extract.rs` | request input is extracted: the body `ApiJson`, the signed-in user `CurrentUser`, a signed request of another server `Signed<T>` |

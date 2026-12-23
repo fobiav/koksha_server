@@ -10,7 +10,7 @@ All paths start with `/api/v0`. Authorization is the header `Authorization: Bear
 | --- | --- |
 | `POST /auth/prelogin` (no authorization) | `{username}` → `{salt, kdf}`. For an unknown name the server returns a deterministic fake salt (`HMAC(server_secret, username)`), so nobody can find out by trying who is registered |
 | `POST /auth/register` (no authorization) | Creates an account, see below |
-| `POST /auth/login` (no authorization) | `{username, auth_secret, device}` → `{token, user, key_backup, profile}`. At most 10 attempts per minute for a name, then `429` with `Retry-After` |
+| `POST /auth/login` (no authorization) | `{username, auth_secret, device}` → `{token, user, key_backup, profile}`. Attempts are limited ([06-conventions.md](06-conventions.md) §6.6), then `429` with `Retry-After` |
 | `POST /auth/logout` | Ends the current session |
 | `GET /auth/sessions`, `DELETE /auth/sessions/{id}` | List of sessions (devices), signing out another device |
 | `PUT /account/password` | `{auth_secret, new_salt, new_kdf, new_auth_secret, key_backup}`: a new password and a re-encrypted key copy in one request; other sessions end |
@@ -166,7 +166,7 @@ The server knows nothing about stickers: everything is in encrypted files (§3.5
 | Request | What it does |
 | --- | --- |
 | `POST /files` | The body is the bytes of the file (already encrypted by the client) → `{uri: "koksha-file://<domain>/<id>", size}`, `id` is the SHA-256 of the ciphertext (64 hex digits). At most `KOKSHA_FILE_MAX_MB` (100 MB by default) and 120 uploads per hour |
-| `GET /files` | Own uploads → `{files: [{uri, size, created_at}], used, quota?}`, newest first. `quota` is how many bytes one person can upload (`KOKSHA_FILE_QUOTA_MB`), absent if unlimited. An upload above the quota is `forbidden` |
+| `GET /files` | Own uploads → `{files: [{uri, size, created_at}], used, quota?}`, newest first. `quota` is how many bytes one person can upload (`KOKSHA_FILE_QUOTA_MB`), absent if unlimited. An upload above the quota, or when the disk of the server is almost full, is `forbidden` |
 | `DELETE /files/{id}` | Deletes one's own upload (`204`; `not_found` for a foreign or unknown one). Messages that refer to the file stay, but it can no longer be downloaded; copies in the caches of other servers go away within 30 days |
 | `GET /files/{domain}/{id}` | Download (being signed in is required; `id` cannot be guessed, so there is no other check). The home server downloads a file of another server (`GET /federation/v0/files/{id}`), compares its SHA-256 with `id` and caches it for 30 days since the last use; if that server is down, `unavailable` |
 

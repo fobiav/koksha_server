@@ -167,6 +167,21 @@ pub fn import_contact_event(state: &AppState, origin: &str, event: &FedEvent) ->
                     },
                 )?;
             } else if state.storage.contact_request_between(&from, &to)?.is_none() {
+                for (key, rule) in [
+                    (
+                        format!("contact-from:{origin}:{}", user.id),
+                        ratelimit::FOREIGN_CONTACT,
+                    ),
+                    (
+                        format!("contact-to:{}", user.id),
+                        ratelimit::FOREIGN_CONTACTS,
+                    ),
+                ] {
+                    state
+                        .limits
+                        .hit(&key, rule)
+                        .map_err(AppError::RateLimited)?;
+                }
                 let id_ok = (1..=64).contains(&id.len());
                 state.storage.put_contact_request(&ContactRequest {
                     id: if id_ok {

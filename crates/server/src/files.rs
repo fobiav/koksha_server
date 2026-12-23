@@ -19,6 +19,8 @@ use crate::crypto::random_bytes;
 pub enum FileError {
     #[error("the file is larger than allowed")]
     TooLarge,
+    #[error("the server is out of disk space")]
+    NoSpace,
     #[error("empty file")]
     Empty,
     #[error("upload interrupted: {0}")]
@@ -30,6 +32,25 @@ pub enum FileError {
 #[derive(Debug, Clone)]
 pub struct FileStore {
     root: PathBuf,
+    /// Disk space files never take: the database needs it to keep working.
+    reserve: u64,
+}
+
+const SPACE_CHECK_EVERY: u64 = 8 * 1024 * 1024;
+
+/// Space of the disk with a directory, bytes.
+#[derive(Debug, Clone, Copy)]
+pub struct DiskSpace {
+    pub free: u64,
+    pub total: u64,
+}
+
+pub fn disk_space(dir: &Path) -> Result<DiskSpace, std::io::Error> {
+    let s = fs4::statvfs(dir)?;
+    Ok(DiskSpace {
+        free: s.available_space(),
+        total: s.total_space(),
+    })
 }
 
 /// An uploaded file.
@@ -40,9 +61,10 @@ pub struct Stored {
 }
 
 impl FileStore {
-    pub fn new(data_dir: &Path) -> Self {
+    pub fn new(data_dir: &Path, reserve: u64) -> Self {
         Self {
             root: data_dir.join("files"),
+            reserve,
         }
     }
 
@@ -59,6 +81,7 @@ impl FileStore {
     {
         let tmp_dir = self.root.join("tmp");
         fs::create_dir_all(&tmp_dir).await?;
+        self.check_space().await?;
         let tmp = tmp_dir.join(hex(&random_bytes::<12>()));
         let result = self.write_tmp(&tmp, &mut body, max).await;
         let (id, size) = match result {
@@ -78,6 +101,20 @@ impl FileStore {
         Ok(Stored { id, size })
     }
 
+    async fn check_space(&self) -> Result<(), FileError> {
+        if self.reserve == 0 {
+            return Ok(());
+        }
+        let root = self.root.clone();
+        let free = tokio::task::spawn_blocking(move || disk_space(&root))
+            .await
+            .map_err(std::io::Error::other)??
+            .free;
+        (free > self.reserve)
+            .then_some(())
+            .ok_or(FileError::NoSpace)
+    }
+
     async fn write_tmp<S, E>(
         &self,
         tmp: &Path,
@@ -91,11 +128,17 @@ impl FileStore {
         let mut file = fs::File::create(tmp).await?;
         let mut hasher = Sha256::new();
         let mut size: u64 = 0;
+        let mut checked: u64 = 0;
         while let Some(chunk) = body.next().await {
             let chunk = chunk.map_err(|e| FileError::Body(e.to_string()))?;
             size += chunk.len() as u64;
             if size > max {
                 return Err(FileError::TooLarge);
+            }
+            // Others upload at the same time, so the space is looked at again along the way.
+            if size - checked > SPACE_CHECK_EVERY {
+                self.check_space().await?;
+                checked = size;
             }
             hasher.update(&chunk);
             file.write_all(&chunk).await?;
@@ -165,7 +208,7 @@ mod tests {
     #[tokio::test]
     async fn stores_by_hash_once() {
         let dir = std::env::temp_dir().join(format!("koksha-files-{}", hex(&random_bytes::<6>())));
-        let store = FileStore::new(&dir);
+        let store = FileStore::new(&dir, 0);
         let a = store
             .put(chunks(&[b"abc", b"def"]), 100)
             .await
@@ -186,6 +229,17 @@ mod tests {
         assert!(matches!(
             store.put(chunks(&[]), 5).await,
             Err(FileError::Empty)
+        ));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn keeps_the_reserve() {
+        let dir = std::env::temp_dir().join(format!("koksha-files-{}", hex(&random_bytes::<6>())));
+        let store = FileStore::new(&dir, u64::MAX);
+        assert!(matches!(
+            store.put(chunks(&[b"abc"]), 100).await,
+            Err(FileError::NoSpace)
         ));
         let _ = std::fs::remove_dir_all(dir);
     }

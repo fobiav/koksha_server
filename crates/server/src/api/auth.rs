@@ -1,8 +1,8 @@
 //! Registration, sign-in, sessions, password change (spec 03 §3.1, 01 §1.4).
 
-use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
+use axum::{Extension, Json};
 use koksha_proto::auth::{
     AuthResponse, ChangePasswordRequest, KdfParams, KeyBackup, LoginRequest, LoginResponse,
     NewDevice, PreloginRequest, PreloginResponse, RecoverBeginRequest, RecoverBeginResponse,
@@ -14,8 +14,9 @@ use koksha_proto::user::normalize_username;
 use super::extract::{ApiJson, CurrentUser};
 use super::{ApiResult, AppError};
 use crate::AppState;
+use crate::client_ip::ClientIp;
 use crate::clock::now_ms;
-use crate::crypto::{hash_auth_secret, hmac_prefix, new_token, sha256_b64, verify_auth_secret};
+use crate::crypto::{hmac_prefix, new_token, sha256_b64};
 use crate::policy::{Actor, UserCtx};
 use crate::ratelimit;
 use crate::storage::NewUser;
@@ -68,31 +69,42 @@ fn device(d: &NewDevice) -> ApiResult<()> {
         })
 }
 
-pub(super) fn rate(state: &AppState, key: String) -> ApiResult<()> {
+/// Limits guessing a password of `name` (or a phrase): counted for the address it is guessed from,
+/// so that a stranger cannot keep the owner out. `what` separates kinds of names.
+pub(super) fn guess_rate(
+    state: &AppState,
+    ip: Option<ClientIp>,
+    what: &str,
+    name: &str,
+) -> ApiResult<()> {
+    let hit = |key: String, rule| state.limits.hit(&key, rule).map_err(AppError::RateLimited);
+    match ip {
+        Some(ip) => {
+            hit(format!("guess:{ip}"), ratelimit::LOGIN_ADDRESS)?;
+            hit(format!("{what}:{name}:{ip}"), ratelimit::LOGIN)?;
+            hit(format!("{what}:{name}"), ratelimit::LOGIN_NAME)
+        }
+        None => hit(format!("{what}:{name}"), ratelimit::LOGIN),
+    }
+}
+
+/// The same for someone already signed in: strangers do not count.
+fn confirm_rate(state: &AppState, me: &UserCtx) -> ApiResult<()> {
     state
         .limits
-        .hit(&key, ratelimit::LOGIN)
+        .hit(&format!("confirm:{}", me.user_id), ratelimit::LOGIN)
         .map_err(AppError::RateLimited)
-}
-
-// Argon2 takes tens of milliseconds, so it does not run on the request threads.
-async fn hash_secret(secret: [u8; 32]) -> ApiResult<String> {
-    Ok(tokio::task::spawn_blocking(move || hash_auth_secret(&secret)).await?)
-}
-
-pub(super) async fn verify_secret(secret: [u8; 32], stored: String) -> ApiResult<bool> {
-    Ok(tokio::task::spawn_blocking(move || verify_auth_secret(&secret, &stored)).await?)
 }
 
 /// Confirming a dangerous action with the user's password.
 pub(super) async fn check_password(state: &AppState, me: &UserCtx, secret: &str) -> ApiResult<()> {
-    rate(state, format!("login:{}", me.username))?;
+    confirm_rate(state, me)?;
     let secret = auth_secret(secret)?;
     let user = state
         .storage
         .user_by_id(me.user_id)?
         .ok_or_else(|| AppError::unauthorized("no such user"))?;
-    if !verify_secret(secret, user.auth_hash).await? {
+    if !state.passwords.verify(secret, user.auth_hash).await? {
         return Err(AppError::forbidden("wrong password"));
     }
     Ok(())
@@ -151,15 +163,24 @@ pub async fn prelogin(
 /// `POST /api/v0/auth/register`.
 pub async fn register(
     State(state): State<AppState>,
+    ip: Option<Extension<ClientIp>>,
     ApiJson(req): ApiJson<RegisterRequest>,
 ) -> ApiResult<Json<AuthResponse>> {
+    let ip = ip.map(|Extension(ip)| ip);
+    // Before everything else: invite codes must not be guessed either.
+    if let Some(ip) = ip {
+        state
+            .limits
+            .hit(&format!("register:{ip}"), ratelimit::REGISTER)
+            .map_err(AppError::RateLimited)?;
+    }
     // Restoring from a mirror (spec 09 §9.3) needs no invite.
     let inviter = match req.invite.as_deref().map(str::trim) {
         Some(code) if !code.is_empty() => state.storage.user_by_invite(code)?,
         _ => None,
     };
     let restored = match &req.restore {
-        Some(proof) => Some(super::mirror::check_restore(&state, proof).await?),
+        Some(proof) => Some(super::mirror::check_restore(&state, ip, proof).await?),
         None => {
             state
                 .policy
@@ -168,7 +189,6 @@ pub async fn register(
         }
     };
     let name = username(&req.username)?;
-    rate(&state, format!("register:{name}"))?;
     salt(&req.salt)?;
     kdf(&req.kdf)?;
     let secret = auth_secret(&req.auth_secret)?;
@@ -202,7 +222,7 @@ pub async fn register(
         ));
     }
 
-    let auth_hash = hash_secret(secret).await?;
+    let auth_hash = state.passwords.hash(secret).await?;
     let now = now_ms();
     let user_id = state
         .storage
@@ -243,10 +263,12 @@ pub async fn register(
 /// `POST /api/v0/auth/login`.
 pub async fn login(
     State(state): State<AppState>,
+    ip: Option<Extension<ClientIp>>,
     ApiJson(req): ApiJson<LoginRequest>,
 ) -> ApiResult<Json<LoginResponse>> {
+    let ip = ip.map(|Extension(ip)| ip);
     let name = username(&req.username)?;
-    rate(&state, format!("login:{name}"))?;
+    guess_rate(&state, ip, "login", &name)?;
     let secret = auth_secret(&req.auth_secret)?;
     device(&req.device)?;
 
@@ -256,7 +278,7 @@ pub async fn login(
         .as_ref()
         .map(|u| u.auth_hash.clone())
         .unwrap_or_else(|| DUMMY_HASH.to_owned());
-    let ok = verify_secret(secret, stored).await?;
+    let ok = state.passwords.verify(secret, stored).await?;
     let user = user
         .filter(|_| ok)
         .ok_or_else(|| AppError::unauthorized("wrong username or password"))?;
@@ -331,7 +353,7 @@ pub async fn change_password(
     CurrentUser(me): CurrentUser,
     ApiJson(req): ApiJson<ChangePasswordRequest>,
 ) -> ApiResult<StatusCode> {
-    rate(&state, format!("login:{}", me.username))?;
+    confirm_rate(&state, &me)?;
     let old = auth_secret(&req.auth_secret)?;
     salt(&req.new_salt)?;
     kdf(&req.new_kdf)?;
@@ -342,10 +364,10 @@ pub async fn change_password(
         .storage
         .user_by_id(me.user_id)?
         .ok_or_else(|| AppError::unauthorized("no such user"))?;
-    if !verify_secret(old, user.auth_hash).await? {
+    if !state.passwords.verify(old, user.auth_hash).await? {
         return Err(AppError::forbidden("wrong current password"));
     }
-    let hash = hash_secret(new).await?;
+    let hash = state.passwords.hash(new).await?;
     state.storage.set_password(
         me.user_id,
         &req.new_salt,
@@ -368,20 +390,20 @@ pub async fn set_recovery(
     CurrentUser(me): CurrentUser,
     ApiJson(req): ApiJson<SetRecoveryRequest>,
 ) -> ApiResult<StatusCode> {
-    rate(&state, format!("login:{}", me.username))?;
+    confirm_rate(&state, &me)?;
     let current = auth_secret(&req.auth_secret)?;
     let user = state
         .storage
         .user_by_id(me.user_id)?
         .ok_or_else(|| AppError::unauthorized("no such user"))?;
-    if !verify_secret(current, user.auth_hash).await? {
+    if !state.passwords.verify(current, user.auth_hash).await? {
         return Err(AppError::forbidden("wrong current password"));
     }
     match req.recovery {
         Some(r) => {
             let secret = auth_secret(&r.recovery_auth)?;
             key_backup(&r.recovery_backup)?;
-            let hash = hash_secret(secret).await?;
+            let hash = state.passwords.hash(secret).await?;
             state
                 .storage
                 .set_recovery(me.user_id, Some((&hash, &r.recovery_backup)))?;
@@ -396,11 +418,12 @@ pub async fn set_recovery(
 /// phrase exist.
 async fn recovery_user(
     state: &AppState,
+    ip: Option<ClientIp>,
     username_input: &str,
     recovery_auth: &str,
 ) -> ApiResult<(crate::storage::UserRow, KeyBackup)> {
     let name = username(username_input)?;
-    rate(state, format!("login:{name}"))?;
+    guess_rate(state, ip, "login", &name)?;
     let secret = auth_secret(recovery_auth)?;
     let user = state.storage.user_by_name(&name)?;
     let recovery = match &user {
@@ -411,7 +434,7 @@ async fn recovery_user(
         .as_ref()
         .map(|(h, _)| h.clone())
         .unwrap_or_else(|| DUMMY_HASH.to_owned());
-    let ok = verify_secret(secret, stored).await?;
+    let ok = state.passwords.verify(secret, stored).await?;
     match (user, recovery) {
         (Some(u), Some((_, backup))) if ok => Ok((u, backup)),
         _ => Err(AppError::unauthorized("wrong username or phrase")),
@@ -421,25 +444,29 @@ async fn recovery_user(
 /// `POST /api/v0/auth/recover/begin`: key copy under the phrase key.
 pub async fn recover_begin(
     State(state): State<AppState>,
+    ip: Option<Extension<ClientIp>>,
     ApiJson(req): ApiJson<RecoverBeginRequest>,
 ) -> ApiResult<Json<RecoverBeginResponse>> {
-    let (_, recovery_backup) = recovery_user(&state, &req.username, &req.recovery_auth).await?;
+    let ip = ip.map(|Extension(ip)| ip);
+    let (_, recovery_backup) = recovery_user(&state, ip, &req.username, &req.recovery_auth).await?;
     Ok(Json(RecoverBeginResponse { recovery_backup }))
 }
 
 /// `POST /api/v0/auth/recover`: a new password by the phrase; previous sessions end.
 pub async fn recover(
     State(state): State<AppState>,
+    ip: Option<Extension<ClientIp>>,
     ApiJson(req): ApiJson<RecoverRequest>,
 ) -> ApiResult<Json<LoginResponse>> {
+    let ip = ip.map(|Extension(ip)| ip);
     salt(&req.new_salt)?;
     kdf(&req.new_kdf)?;
     let new = auth_secret(&req.new_auth_secret)?;
     key_backup(&req.key_backup)?;
     device(&req.device)?;
-    let (user, _) = recovery_user(&state, &req.username, &req.recovery_auth).await?;
+    let (user, _) = recovery_user(&state, ip, &req.username, &req.recovery_auth).await?;
 
-    let hash = hash_secret(new).await?;
+    let hash = state.passwords.hash(new).await?;
     state
         .storage
         .set_password(user.id, &req.new_salt, &req.new_kdf, &hash, &req.key_backup)?;

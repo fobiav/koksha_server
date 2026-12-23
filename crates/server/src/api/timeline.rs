@@ -167,8 +167,17 @@ pub async fn send(
         .limits
         .hit(&format!("send:{}", me.user_id), ratelimit::SEND)
         .map_err(AppError::RateLimited)?;
+    stored_rate(&state, me.user_id, req.content.to_string().len())?;
     let event_id = send_as(&state, &me, &room_id, &txn_id, req).await?;
     Ok(Json(SendEventResponse { event_id }))
+}
+
+/// Limits how much one user makes the server store, in bytes.
+pub(super) fn stored_rate(state: &AppState, user_id: i64, bytes: usize) -> ApiResult<()> {
+    state
+        .limits
+        .spend(&format!("stored:{user_id}"), bytes, ratelimit::STORED_BYTES)
+        .map_err(AppError::RateLimited)
 }
 
 /// Sends an event on behalf of `me`, at once or when the time of a scheduled one comes. A repeat

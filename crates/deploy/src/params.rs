@@ -100,8 +100,17 @@ pub const FILE_MAX_MB: Param = Param {
 
 pub const FILE_QUOTA_MB: Param = Param {
     env: "KOKSHA_FILE_QUOTA_MB",
-    default: "0",
+    default: "2048",
     help: "How many MB of files one person may upload in total; 0 — no limit",
+    managed: false,
+    kind: ParamKind::Number,
+    panel: true,
+};
+
+pub const DISK_RESERVE_MB: Param = Param {
+    env: "KOKSHA_DISK_RESERVE_MB",
+    default: "1024",
+    help: "How many MB of the disk stay free: below that new files are refused, messages keep working; 0 — no reserve",
     managed: false,
     kind: ParamKind::Number,
     panel: true,
@@ -293,6 +302,7 @@ pub const PARAMS: &[Param] = &[
     INVITE_CODE,
     FILE_MAX_MB,
     FILE_QUOTA_MB,
+    DISK_RESERVE_MB,
     STUN,
     LIVEKIT_URL,
     LIVEKIT_KEY,

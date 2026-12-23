@@ -249,5 +249,9 @@ pub fn router(state: AppState) -> Router {
             state.clone(),
             crate::relay::proxy_layer,
         ))
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            crate::client_ip::layer,
+        ))
         .with_state(state)
 }

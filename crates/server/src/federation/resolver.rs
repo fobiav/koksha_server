@@ -16,6 +16,8 @@ use super::FedError;
 use super::transport::{OutRequest, Transport};
 use crate::clock::now_ms;
 
+/// Keys one server may have: the current one and a few retired.
+const KEYS_MAX: usize = 32;
 const TTL_MS: i64 = 3600 * 1000;
 const REFRESH_MIN_MS: i64 = 60 * 1000;
 
@@ -50,6 +52,14 @@ impl Resolver {
             .unwrap_or_else(|e| e.into_inner())
             .get(domain)
             .cloned()
+    }
+
+    /// Whether the server is already in the cache.
+    pub fn knows(&self, domain: &str) -> bool {
+        self.cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains_key(domain)
     }
 
     /// Forget a server (its API address stopped answering).
@@ -104,7 +114,9 @@ impl Resolver {
             )));
         }
         let api = wk.api.trim_end_matches('/').to_owned();
-        if !api.starts_with("https://") && !api.starts_with("http://") {
+        // Another host must have a certificate: otherwise a stranger could point us at services of
+        // the internal network.
+        if !api.starts_with("https://") && api != format!("http://{domain}") {
             return Err(FedError::Unavailable(format!(
                 ".well-known {domain}: invalid API address"
             )));
@@ -122,6 +134,9 @@ impl Resolver {
             return Err(FedError::Unavailable(format!(
                 "keys of {domain} do not match .well-known"
             )));
+        }
+        if keys.keys.len() > KEYS_MAX {
+            return Err(FedError::Unavailable(format!("too many keys of {domain}")));
         }
         let registration = serde_json::to_value(wk.registration)
             .ok()

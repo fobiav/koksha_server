@@ -16,7 +16,7 @@ use serde_json::json;
 
 use super::extract::{ApiJson, CurrentUser};
 use super::rooms::room_for;
-use super::timeline::{check_shape, op_send, send_as, valid_txn};
+use super::timeline::{check_shape, op_send, send_as, stored_rate, valid_txn};
 use super::{ApiResult, AppError};
 use crate::AppState;
 use crate::clock::now_ms;
@@ -40,6 +40,7 @@ pub async fn schedule(
     if req.kind != event_type::MESSAGE {
         return Err(AppError::bad_request("only messages can be scheduled"));
     }
+    stored_rate(&state, me.user_id, req.content.to_string().len())?;
     let now = now_ms();
     if req.send_at < now + SCHEDULE_MIN_AHEAD_MS || req.send_at > now + SCHEDULE_MAX_MS {
         return Err(AppError::bad_request(
