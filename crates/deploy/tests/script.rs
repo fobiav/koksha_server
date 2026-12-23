@@ -155,12 +155,14 @@ fn advanced_without_caddy_and_voice() {
     let (events, ok) = run(&job(Action::Install, Some(opts.clone()), &root));
     assert!(ok, "{events:?}");
     let done: Installed = result(&events);
-    assert_eq!(done.url, "http://chat.example.org:8080");
+    assert_eq!(done.url, "https://chat.example.org");
     assert!(!done.calls && done.invite.is_empty());
     let compose = read(&root, "docker-compose.yml");
     assert!(compose.contains("\"8080:3000\""));
     assert!(!compose.contains("caddy") && !compose.contains("livekit"));
     assert!(!root.join("Caddyfile").exists());
+    let example = read(&root, "proxy.Caddyfile");
+    assert!(example.contains("chat.example.org {\n") && example.contains("172.17.0.1:8080"));
     let env = read(&root, ".env");
     assert!(env.contains("KOKSHA_FILE_MAX_MB=500\n"));
     assert_eq!(env.matches("KOKSHA_NAME=").count(), 1, "{env}");

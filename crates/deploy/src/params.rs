@@ -160,7 +160,7 @@ pub const TELEGRAM_TOKEN: Param = Param {
 
 pub const SEEDS: Param = Param {
     env: "KOKSHA_SEEDS",
-    default: "koksha.space,two.koksha.space",
+    default: "main.koksha.space,amster.koksha.space",
     help: "Servers to start getting to know the network from (comma-separated domains): this server learns about the others through them",
     managed: false,
     kind: ParamKind::List,

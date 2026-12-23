@@ -13,7 +13,7 @@ The app feeds `bash -s` (as root) with `export INSTALL_…='…'` lines followed
 | `INSTALL_DOMAIN` | Domain (addresses are `name@domain`). Without a domain of your own: `1-2-3-4.sslip.io` for the IP `1.2.3.4` |
 | `INSTALL_NAME`, `INSTALL_REGISTRATION` | Name, registration mode (`invite` by default: a code is created) |
 | `INSTALL_MODE` | `docker` (default: the server, Caddy and LiveKit in Docker Compose) or `systemd` (Caddy and LiveKit from packages) |
-| `INSTALL_CADDY` | `on`: HTTPS through Caddy (Let's Encrypt), `off`: the server listens on `INSTALL_PORT`, the proxy is yours |
+| `INSTALL_CADDY` | `on`: HTTPS through Caddy (Let's Encrypt), `off`: the server listens on `INSTALL_PORT` (LiveKit on 7880), HTTPS on `INSTALL_DOMAIN` is up to your own proxy; an example for it is written to `proxy.Caddyfile` |
 | `INSTALL_VOICE` | `on`: LiveKit for calls on the same domain (`/rtc`, `/twirp`), UDP `INSTALL_LK_UDP_START`–`INSTALL_LK_UDP_END` (50000–50100) |
 | `INSTALL_MEM_LIMIT` | Memory limit of the server (`150m`) |
 | `INSTALL_BINARY_URL` | Where to download the server program from. Empty: the latest release for the processor of the VPS (x86_64 or aarch64), its SHA-256 is verified |
@@ -36,4 +36,4 @@ The script prints lines for the app to stdout, everything else is a log:
 - `INSTALL_RESULT <json>`: for `install`/`update`/`status`: `{url, domain, registration, invite, calls}`, for `backup`: `{backup, size}`;
 - `INSTALL_ERROR <step> <text>`: an error, the exit status is not 0.
 
-The step `wait` waits up to 3 minutes until `PUBLIC_URL/api/info` answers from outside (Caddy gets a certificate). `INSTALL_DRY_RUN=1` is a check without apt, Docker and systemctl (tests run the script this way).
+The step `wait` waits up to 3 minutes until `PUBLIC_URL/api/info` answers from outside (Caddy gets a certificate); with `INSTALL_CADDY=off` it asks `127.0.0.1:INSTALL_PORT`, because the proxy may be set up later. `INSTALL_DRY_RUN=1` is a check without apt, Docker and systemctl (tests run the script this way).
