@@ -66,7 +66,11 @@ async fn settings_and_users_are_for_admins_only() {
     assert_eq!(next.server_name, "Home");
 
     // Appointing another admin does not take the rights from the first one.
-    let change = |admin, disabled| SetServerUser { admin, disabled };
+    let change = |admin, disabled| SetServerUser {
+        admin,
+        disabled,
+        can_invite: None,
+    };
     let r = s
         .put(
             "/api/v0/admin/users/second",

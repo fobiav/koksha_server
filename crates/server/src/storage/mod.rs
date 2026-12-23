@@ -24,7 +24,7 @@ pub use scheduled::{ExpiredRow, ScheduledRow};
 pub use sessions::SessionRow;
 pub use stream::StreamRow;
 pub use timeline::{Appended, NewEvent};
-pub use users::{NewUser, UserOverview, UserRow};
+pub use users::{Created, InviteOwner, NewUser, UserOverview, UserRow};
 
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};

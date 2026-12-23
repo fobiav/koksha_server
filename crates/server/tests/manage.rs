@@ -8,7 +8,9 @@ use axum::http::StatusCode;
 use common::{Account, Net, Reply, TestServer};
 use koksha_proto::account::{MeResponse, ServerStats};
 use koksha_proto::call::CallResponse;
-use koksha_proto::contacts::{ContactsResponse, PersonalInvite};
+use koksha_proto::contacts::{
+    ContactsResponse, InviteRight, OneTimeInvite, OneTimeInvites, PersonalInvite,
+};
 use koksha_proto::discovery::RegistrationMode;
 use koksha_proto::room::{
     CallLog, EventsPage, ProposalsResponse, ReadersResponse, RoomKind, RoomSummary, RoomsResponse,
@@ -172,6 +174,82 @@ async fn personal_invite_opens_registration() {
     assert!(stats.mem_total > 0 && stats.mem_app > 0);
     let r = s.get("/api/v0/admin/stats", Some(&boris.token)).await;
     assert_eq!(r.status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn one_time_invites_only_for_guests_of_the_admin() {
+    let s = TestServer::with(|c| {
+        c.registration = RegistrationMode::Invite;
+        c.invite_code = Some("shared".into());
+    });
+    let s = &s;
+    let join = |name: &'static str, n: u8, code: &str| {
+        let mut r = Account::new(name, n).register_request();
+        r.invite = Some(code.to_owned());
+        async move { s.post("/api/v0/auth/register", None, &r).await }
+    };
+    let admin = ok(join("admin", 1, "shared").await)
+        .json::<koksha_proto::auth::AuthResponse>()
+        .token;
+    let anna = ok(join("anna", 2, "shared").await)
+        .json::<koksha_proto::auth::AuthResponse>()
+        .token;
+    let personal = |token: String| async move {
+        ok(s.get("/api/v0/account/invite", Some(&token)).await).json::<PersonalInvite>()
+    };
+    let once = |token: String| async move {
+        s.post("/api/v0/account/invites", Some(&token), json!({}))
+            .await
+    };
+    assert_eq!(personal(admin.clone()).await.right, InviteRight::Many);
+    let p = personal(anna.clone()).await;
+    assert_eq!(p.right, InviteRight::Once);
+    assert_eq!(
+        join("eve", 3, &p.code).await.status,
+        StatusCode::FORBIDDEN,
+        "only a one-time code brings new people"
+    );
+
+    let code = ok(once(anna.clone()).await).json::<OneTimeInvite>().code;
+    // A taken name does not spend the code.
+    assert_eq!(join("admin", 4, &code).await.status, StatusCode::CONFLICT);
+    let boris = ok(join("boris", 5, &code).await)
+        .json::<koksha_proto::auth::AuthResponse>()
+        .token;
+    assert_eq!(join("eve", 6, &code).await.status, StatusCode::FORBIDDEN);
+    let c: ContactsResponse = s.get("/api/v0/contacts", Some(&boris)).await.json();
+    assert_eq!(c.contacts[0].user, "anna@test.local");
+
+    // A guest of a guest does not invite until the administrator allows it.
+    assert_eq!(personal(boris.clone()).await.right, InviteRight::None);
+    assert_eq!(once(boris.clone()).await.status, StatusCode::FORBIDDEN);
+    ok(s.put(
+        "/api/v0/admin/users/boris",
+        &admin,
+        json!({"can_invite": true}),
+    )
+    .await);
+    ok(once(boris.clone()).await);
+
+    // A withdrawn code and codes of someone who lost the right do not work.
+    let gone = ok(once(anna.clone()).await).json::<OneTimeInvite>().code;
+    let left = ok(once(anna.clone()).await).json::<OneTimeInvite>().code;
+    ok(s.delete(&format!("/api/v0/account/invites/{gone}"), &anna)
+        .await);
+    assert_eq!(join("eve", 7, &gone).await.status, StatusCode::FORBIDDEN);
+    let list: OneTimeInvites = s.get("/api/v0/account/invites", Some(&anna)).await.json();
+    assert_eq!(list.invites.len(), 1);
+    // With an account already, a one-time code makes contacts and is spent.
+    let r = ok(s
+        .post(
+            "/api/v0/contacts/requests",
+            Some(&admin),
+            json!({"to": "anna@test.local", "code": left}),
+        )
+        .await);
+    assert_eq!(r.json::<serde_json::Value>()["outcome"], "accepted");
+    let list: OneTimeInvites = s.get("/api/v0/account/invites", Some(&anna)).await.json();
+    assert!(list.invites.is_empty());
 }
 
 #[tokio::test]

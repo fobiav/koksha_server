@@ -217,13 +217,14 @@ pub async fn users(
             last_seen: u.last_seen,
             files: u.files,
             disabled: u.disabled,
+            can_invite: u.can_invite,
         })
         .collect();
     Ok(Json(ServerUsers { users }))
 }
 
 /// `PUT /api/v0/admin/users/{username}`: appoint or dismiss an admin, close or open
-/// sign-in. Nobody can do it to themselves, so a server never loses its last admin.
+/// sign-in, allow or forbid one-time invites. Nobody can do it to themselves, so a server never loses its last admin.
 pub async fn set_user(
     State(state): State<AppState>,
     CurrentUser(me): CurrentUser,
@@ -253,6 +254,9 @@ pub async fn set_user(
             return Err(AppError::conflict("dismiss the admin first"));
         }
         state.storage.set_disabled(user.id, disabled)?;
+    }
+    if let Some(on) = req.can_invite {
+        state.storage.set_user_can_invite(user.id, on)?;
     }
     tracing::info!(by = %me.username, user = %user.username, ?req, "user changed by admin");
     Ok(StatusCode::NO_CONTENT)

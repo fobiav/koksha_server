@@ -2,6 +2,7 @@
 
 use koksha_proto::account::AccountBackup;
 use koksha_proto::auth::{KdfParams, KeyBackup};
+use koksha_proto::contacts::OneTimeInvite;
 use koksha_proto::user::SignedProfile;
 use rusqlite::{OptionalExtension, Row, params};
 
@@ -18,6 +19,29 @@ pub struct NewUser<'a> {
     pub device_id: &'a str,
     pub device_name: &'a str,
     pub now: i64,
+    /// May create one-time invites.
+    pub can_invite: bool,
+    /// The one-time invite spent by this registration.
+    pub one_time_invite: Option<&'a str>,
+}
+
+/// What came out of creating a user.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Created {
+    User(i64),
+    NameTaken,
+    /// Someone has just used the same one-time invite.
+    InviteUsed,
+}
+
+/// Whose invite code it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InviteOwner {
+    pub user_id: i64,
+    pub username: String,
+    pub can_invite: bool,
+    /// A one-time code, not the personal invite.
+    pub one_time: bool,
 }
 
 /// A user from the database.
@@ -43,6 +67,7 @@ pub struct UserOverview {
     pub files: u64,
     pub admin: bool,
     pub disabled: bool,
+    pub can_invite: bool,
 }
 
 const USER_COLUMNS: &str = "id, username, salt, kdf, auth_hash, identity_key, profile, key_backup";
@@ -86,13 +111,13 @@ fn parse_user(raw: RawUser) -> Result<UserRow, StorageError> {
 }
 
 impl Storage {
-    /// Creates a user and their first device. `None`: the name is taken.
-    pub fn create_user(&self, u: &NewUser<'_>) -> Result<Option<i64>, StorageError> {
+    /// Creates a user and their first device, spending the one-time invite.
+    pub fn create_user(&self, u: &NewUser<'_>) -> Result<Created, StorageError> {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
         let inserted = tx.execute(
-            "INSERT INTO users (username, salt, kdf, auth_hash, identity_key, profile, key_backup, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+            "INSERT INTO users (username, salt, kdf, auth_hash, identity_key, profile, key_backup, created_at, can_invite)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
              ON CONFLICT(username) DO NOTHING",
             params![
                 u.username,
@@ -102,19 +127,28 @@ impl Storage {
                 u.profile.identity_key,
                 serde_json::to_string(u.profile)?,
                 serde_json::to_string(u.key_backup)?,
-                u.now
+                u.now,
+                u.can_invite
             ],
         )?;
         if inserted == 0 {
-            return Ok(None);
+            return Ok(Created::NameTaken);
         }
         let id = tx.last_insert_rowid();
         tx.execute(
             "INSERT INTO devices (user_id, device_id, name, created_at) VALUES (?1, ?2, ?3, ?4)",
             params![id, u.device_id, u.device_name, u.now],
         )?;
+        if let Some(code) = u.one_time_invite
+            && tx.execute(
+                "DELETE FROM one_time_invites WHERE code = ?1",
+                params![code],
+            )? == 0
+        {
+            return Ok(Created::InviteUsed);
+        }
         tx.commit()?;
-        Ok(Some(id))
+        Ok(Created::User(id))
     }
 
     pub fn user_by_name(&self, username: &str) -> Result<Option<UserRow>, StorageError> {
@@ -321,16 +355,91 @@ impl Storage {
         Ok(())
     }
 
-    /// Whose personal invite this is.
-    pub fn user_by_invite(&self, code: &str) -> Result<Option<i64>, StorageError> {
+    /// Whose invite this is, personal or one-time. Codes of blocked users do not work.
+    pub fn invite_owner(&self, code: &str) -> Result<Option<InviteOwner>, StorageError> {
         Ok(self
             .conn()
             .query_row(
-                "SELECT user_id FROM user_invites WHERE code = ?1",
+                "SELECT u.id, u.username, u.can_invite, i.one_time
+                 FROM (SELECT user_id, 0 AS one_time FROM user_invites WHERE code = ?1
+                       UNION ALL
+                       SELECT user_id, 1 FROM one_time_invites WHERE code = ?1) i
+                 JOIN users u ON u.id = i.user_id
+                 WHERE u.disabled = 0",
                 params![code],
-                |r| r.get(0),
+                |r| {
+                    Ok(InviteOwner {
+                        user_id: r.get(0)?,
+                        username: r.get(1)?,
+                        can_invite: r.get(2)?,
+                        one_time: r.get(3)?,
+                    })
+                },
             )
             .optional()?)
+    }
+
+    /// Whether a contact request to `user_id` comes with their invite; a one-time one is spent.
+    pub fn use_contact_invite(&self, user_id: i64, code: &str) -> Result<bool, StorageError> {
+        Ok(match self.invite_owner(code)? {
+            Some(o) if o.user_id == user_id => {
+                !o.one_time || self.delete_one_time_invite(user_id, code)?
+            }
+            _ => false,
+        })
+    }
+
+    /// Unused one-time invites of a user, new ones first.
+    pub fn one_time_invites(&self, user_id: i64) -> Result<Vec<OneTimeInvite>, StorageError> {
+        let conn = self.conn();
+        let mut st = conn.prepare(
+            "SELECT code, created_at FROM one_time_invites WHERE user_id = ?1
+             ORDER BY created_at DESC, rowid DESC",
+        )?;
+        let rows = st.query_map(params![user_id], |r| {
+            Ok(OneTimeInvite {
+                code: r.get(0)?,
+                created_at: r.get(1)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    pub fn add_one_time_invite(
+        &self,
+        user_id: i64,
+        invite: &OneTimeInvite,
+    ) -> Result<(), StorageError> {
+        self.conn().execute(
+            "INSERT INTO one_time_invites (code, user_id, created_at) VALUES (?1, ?2, ?3)",
+            params![invite.code, user_id, invite.created_at],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_one_time_invite(&self, user_id: i64, code: &str) -> Result<bool, StorageError> {
+        let n = self.conn().execute(
+            "DELETE FROM one_time_invites WHERE user_id = ?1 AND code = ?2",
+            params![user_id, code],
+        )?;
+        Ok(n > 0)
+    }
+
+    pub fn user_can_invite(&self, user_id: i64) -> Result<bool, StorageError> {
+        Ok(self.conn().query_row(
+            "SELECT can_invite FROM users WHERE id = ?1",
+            params![user_id],
+            |r| r.get(0),
+        )?)
+    }
+
+    /// Allows or forbids creating one-time invites.
+    pub fn set_user_can_invite(&self, user_id: i64, on: bool) -> Result<(), StorageError> {
+        self.conn().execute(
+            "UPDATE users SET can_invite = ?2 WHERE id = ?1",
+            params![user_id, on],
+        )?;
+        Ok(())
     }
 
     /// All users for the administration panel: username, display name, times of registration and
@@ -339,7 +448,7 @@ impl Storage {
         let conn = self.conn();
         let mut st = conn.prepare(
             "SELECT u.username, COALESCE(json_extract(u.profile, '$.display_name'), ''),
-                    u.created_at, u.last_seen, u.admin, u.disabled,
+                    u.created_at, u.last_seen, u.admin, u.disabled, u.can_invite,
                     (SELECT COALESCE(SUM(f.size), 0) FROM files f WHERE f.uploader = u.id)
              FROM users u ORDER BY u.id",
         )?;
@@ -351,7 +460,8 @@ impl Storage {
                 last_seen: r.get(3)?,
                 admin: r.get(4)?,
                 disabled: r.get(5)?,
-                files: r.get::<_, i64>(6)?.unsigned_abs(),
+                can_invite: r.get(6)?,
+                files: r.get::<_, i64>(7)?.unsigned_abs(),
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)

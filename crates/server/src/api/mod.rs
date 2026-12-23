@@ -96,6 +96,14 @@ pub fn router(state: AppState) -> Router {
             "/account/invite",
             get(contacts::invite).post(contacts::renew_invite),
         )
+        .route(
+            "/account/invites",
+            get(contacts::one_time_invites).post(contacts::add_one_time_invite),
+        )
+        .route(
+            "/account/invites/{code}",
+            delete(contacts::delete_one_time_invite),
+        )
         .route("/admin/stats", get(admin::stats))
         .route(
             "/admin/settings",

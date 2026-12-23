@@ -66,6 +66,9 @@ pub struct ServerUser {
     pub admin: bool,
     /// Sign-in is closed.
     pub disabled: bool,
+    /// May create one-time invites.
+    #[serde(default)]
+    pub can_invite: bool,
 }
 
 /// `GET /admin/users`.
@@ -81,6 +84,8 @@ pub struct SetServerUser {
     pub admin: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub disabled: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub can_invite: Option<bool>,
 }
 
 /// A known server.

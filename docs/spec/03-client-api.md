@@ -46,7 +46,9 @@ The order of `pinned` is the order of pinning. `muted` with `0` means forever. T
 
 - `prefs.first_name`, `prefs.last_name` are open fields: by them (ignoring case, in any order) `GET /users/search` finds a person if `discoverable` is on; they are not shown to others.
 - `GET /me` → `admin: true` for administrators of the server (`KOKSHA_ADMINS`, otherwise the first registered user). Their requests are in §3.12.
-- `GET /account/invite` → `{code}`: the personal invite (created on the first request), `POST` replaces the code. One can register with this code (`invite`, in the `open` and `invite` modes) and is then in the inviter's contacts at once; whoever has an account already (also on another server) puts it in a contact request. The link: `https://<server>/join#invite=<code>&from=<address>`.
+- `GET /account/invite` → `{code, right}`: the personal invite (created on the first request), `POST` replaces the code. With `right` = `many` one can register with this code (`invite`) and is then in the inviter's contacts at once; whoever has an account already (also on another server) puts it in a contact request. The link: `https://<server>/join#invite=<code>&from=<address>`.
+- `right` says how the user may bring new people: `many` (anyone in the `open` mode, administrators in the `invite` mode), `once` (only with one-time codes) or `none`. In the `invite` mode those who registered with the server's code or an administrator's invite get `once`; those who came with a one-time code of an ordinary user get `none`. An administrator can change it (§3.12).
+- One-time codes: `GET /account/invites` → `{invites: [{code, created_at}]}` (unused ones), `POST` → `{code, created_at}` (at most 20 unused, more is a `conflict`; `forbidden` with `right` = `none`), `DELETE /account/invites/{code}` withdraws one. A code is spent by the first registration or contact request with it; the link is the same as for the personal invite.
 
 ## 3.2 Users and contacts
 
@@ -290,8 +292,8 @@ Only for administrators of the server (`admin: true` in `GET /me`), `forbidden` 
 | `GET /admin/stats` | `{uptime, cpu, mem_used, mem_total, mem_app, disk_free, disk_total, uploads, online, in_calls, users, messages}` (seconds, percent, bytes) |
 | `GET /admin/settings` | `{settings: [{key, help, kind, value, set, choices?}]}`: settings that can be changed from the app. `kind`: `text`, `number`, `switch`, `choice`, `secret` (the value is not returned, only `set`), `list` |
 | `PUT /admin/settings` | `{values: {key: value or null}}`: new values, `null` returns the one from the installation. All values are checked first; a wrong one is a `bad_request` and nothing changes. The server then restarts to apply them, connections drop for a second or two |
-| `GET /admin/users` | `{users: [{username, display_name, created_at, last_seen?, files, admin, disabled}]}` |
-| `PUT /admin/users/{name}` | `{admin?, disabled?}`: appoint an administrator, close or open signing in (closing ends all sessions) |
+| `GET /admin/users` | `{users: [{username, display_name, created_at, last_seen?, files, admin, disabled, can_invite}]}` |
+| `PUT /admin/users/{name}` | `{admin?, disabled?, can_invite?}`: appoint an administrator, close or open signing in (closing ends all sessions), allow or forbid one-time invites |
 | `GET /admin/servers` | `{servers: [{domain, registration?, last_ok_at?, down_since?, mirrors, telegram}], mirrors_here, backed_up}`: known servers, how many foreign accounts keep a copy here and how many own users have a backup server |
 | `POST /admin/servers` | `{domain}`: get to know a server by its domain |
 
