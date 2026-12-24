@@ -86,7 +86,7 @@ impl Storage {
             .query_row("PRAGMA user_version", [], |r| r.get(0))?)
     }
 
-    fn conn(&self) -> MutexGuard<'_, Connection> {
+    pub(crate) fn conn(&self) -> MutexGuard<'_, Connection> {
         // A poisoned mutex means a thread failed in the middle of a request; SQLite rolls back the
         // unfinished transaction itself, so we go on.
         self.conn.lock().unwrap_or_else(|e| e.into_inner())
