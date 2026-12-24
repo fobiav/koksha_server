@@ -241,7 +241,7 @@ async fn trusted_servers_come_first() {
     let net = Net::default();
     // `b` keeps no copies for others but trusts `a`; `c` offers them to everyone.
     let a = TestServer::federated(&net, A, |c| {
-        c.federation.trusted = seeds(&[B]);
+        c.federation.trusted = seeds(&[B, "typo.test"]);
         c.federation.allow = seeds(&[C]);
         c.seeds = seeds(&[C]);
     });
@@ -256,6 +256,7 @@ async fn trusted_servers_come_first() {
     let known: KnownServers = a.get("/api/v0/admin/servers", Some(&alice)).await.json();
     let row = |d: &str| known.servers.iter().find(|s| s.domain == d).expect("known");
     assert!(row(B).trusted && row(B).mirrors, "it keeps copies for us");
+    assert!(row("typo.test").last_ok_at.is_none(), "never answered");
     assert!(!row(C).trusted && row(C).mirrors);
     let me: MeResponse = a.get("/api/v0/me", Some(&alice)).await.json();
     assert_eq!(me.backup_server.expect("assigned").server, B);
