@@ -75,7 +75,7 @@ pub async fn put_profile(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// `PUT /api/v0/me/prefs`: preferences (a JSON object up to 64 KB).
+/// `PUT /api/v0/me/prefs`: preferences (a JSON object up to 256 KB).
 pub async fn put_prefs(
     State(state): State<AppState>,
     CurrentUser(me): CurrentUser,
@@ -85,7 +85,7 @@ pub async fn put_prefs(
         return Err(AppError::bad_request("prefs: a JSON object expected"));
     }
     if prefs.to_string().len() > PREFS_MAX_BYTES {
-        return Err(AppError::bad_request("prefs: larger than 64 KB"));
+        return Err(AppError::bad_request("prefs: larger than 256 KB"));
     }
     let before = super::presence::visibility(&state, me.user_id)?;
     state.storage.set_prefs(me.user_id, &prefs)?;

@@ -56,7 +56,7 @@ The order of `pinned` is the order of pinning. `muted` with `0` means forever. T
 | --- | --- |
 | `GET /me` | Own profile, preferences (`prefs`), devices |
 | `PUT /me/profile` | A new signed profile |
-| `PUT /me/prefs` | Preferences synchronized between devices (a JSON object up to 64 KB). The server reads only `discoverable`, `status`, `show_online`, `show_online_allow` and `receipts` (§3.8); the client keeps the rest encrypted in `enc` (pinned and muted chats, aliases, notes: §3.1.1). All devices get `prefs` in the stream |
+| `PUT /me/prefs` | Preferences synchronized between devices (a JSON object up to 256 KB). The server reads only `discoverable`, `status`, `show_online`, `show_online_allow` and `receipts` (§3.8); the client keeps the rest encrypted in `enc` (pinned and muted chats, aliases, notes: §3.1.1). All devices get `prefs` in the stream |
 | `GET /users/{address}` | Signed profile. A foreign address is requested over federation and cached |
 | `GET /users/search?q=` | Search → `{users: [profile]}`. An exact address always; by the beginning of the username or a part of the display name on the own and known servers, if the person allowed it (`prefs.discoverable: true`). Those who blocked you are not found |
 | `GET /contacts` | `{contacts, incoming, outgoing, blocked}`: contacts, incoming and outgoing requests, blocked addresses |

@@ -38,7 +38,7 @@ Lists take `limit` (50 by default, at most 200) and a cursor (`before`/`after`/`
 | File | 100 MB | yes |
 | Files of one person | 2 GB in total | yes (`KOKSHA_FILE_QUOTA_MB`) |
 | Free disk space kept for the database | 1 GB | yes (`KOKSHA_DISK_RESERVE_MB`) |
-| `prefs` | 64 KB | no |
+| `prefs` | 256 KB | no |
 | Body of a federation request | 1 MB (except files and mirrors) | no |
 
 ## 6.5 Versions

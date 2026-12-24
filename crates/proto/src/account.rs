@@ -6,7 +6,7 @@ use serde_json::Value;
 use crate::user::SignedProfile;
 
 /// Largest `prefs`, bytes of JSON.
-pub const PREFS_MAX_BYTES: usize = 64 * 1024;
+pub const PREFS_MAX_BYTES: usize = 256 * 1024;
 
 /// Response of `GET /api/v0/me`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
