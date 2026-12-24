@@ -1242,7 +1242,7 @@ dependencies = [
 
 [[package]]
 name = "koksha-deploy"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "serde",
  "serde_json",
@@ -1250,7 +1250,7 @@ dependencies = [
 
 [[package]]
 name = "koksha-proto"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "base64 0.23.1",
  "ed25519-dalek",
@@ -1262,7 +1262,7 @@ dependencies = [
 
 [[package]]
 name = "koksha-server"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "argon2",
  "axum",
