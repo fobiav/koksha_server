@@ -355,6 +355,14 @@ pub const MIGRATIONS: &[Migration] = &[
         // The right to create channels in a space (spec 03 §3.9).
         sql: "ALTER TABLE room_members ADD COLUMN can_create_channels INTEGER NOT NULL DEFAULT 0;",
     },
+    Migration {
+        version: 18,
+        // Deleted accounts, own and of other servers (spec 09 §9.5).
+        sql: "CREATE TABLE deleted_users (
+                  address     TEXT PRIMARY KEY,
+                  at          INTEGER NOT NULL
+              );",
+    },
 ];
 
 /// Applies all migrations newer than the current version, each in its own transaction.

@@ -195,6 +195,9 @@ pub async fn send(
             FedEvent::RoomDeleted { room_id, by } => {
                 super::manage::import_deleted(&state, &req.origin, room_id, by)
             }
+            FedEvent::Deleted { user, erase } => {
+                super::deletion::import(&state, &req.origin, user, *erase)
+            }
             FedEvent::Moved { record } => migration::import(&state, &req.origin, record).await,
             other => contacts::import_contact_event(&state, &req.origin, other),
         };

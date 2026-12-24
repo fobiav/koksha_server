@@ -6,6 +6,8 @@ A person must not lose the account together with the password or the server. The
 2. **A copy of account data** (§9.2): contacts, blocks and the list of chats encrypted on the device; and a **backup server** (§9.3) that keeps a copy of everything needed to sign in if the home server disappears.
 3. **Moving** (§9.4): a record "I have moved from `a@x` to `a@y`" signed with the identity key. The servers of contacts accept it and move contacts and groups to the new address.
 
+An account can also be deleted for good (§9.5).
+
 The identity key does not change: contacts recognize a person by it (01 §1.5).
 
 ## 9.1 Recovery phrase
@@ -130,3 +132,22 @@ A server that received `moved` (over federation or from its user) MUST check the
 For a member from another server the group's owner invites the new address on behalf of the old one; the server of the new address accepts it without checking `can_chat` if it knows the record of moving from that old address (step 2 saved it).
 
 A repeated record (the same `from` → `to`) changes nothing. A record with a newer `at` replaces the old one (a further move).
+
+## 9.5 Deleting an account
+
+`POST /account/delete {auth_secret, erase_messages?}` → 204. It needs the password and cannot be undone. The home server:
+
+1. puts the federation event `deleted {user, erase}` into the delivery queue for the servers of all contacts, contact requests, chat partners and group members, and for the backup server;
+2. removes the person from its rooms: direct chats with people of other servers, Saved messages and rooms with nobody else are deleted; a group or a space of this server gets a new owner like when its owner leaves (03 §3.3);
+3. with `erase_messages`, erases all messages, edits and reactions of the person in all rooms as if each of them had been redacted, and deletes the files they uploaded; without it the messages and files stay;
+4. deletes the account with its devices, sessions, keys, preferences, contacts and data copy. The username is never given to anyone else.
+
+A server that received `deleted` MUST accept it only from the server of the domain of `user` and does the same for its rooms, contacts, blocks, contact requests and the mirror of this account. A repeated event changes nothing.
+
+On both sides, for people who knew the address:
+
+- they get the stream event `deleted {user, erased}`; with `erased` the client erases the stored messages of `user` too. The person's own other devices get it as well and sign out;
+- `GET /users/{user}`, contact requests, direct chats and invites with this address answer `gone` without `moved`;
+- a direct chat stays readable for the other side, the client shows "Deleted account" instead of the name and the picture.
+
+What people have saved outside of the messenger, and servers that stay offline for longer than the delivery queue keeps events, cannot be reached.

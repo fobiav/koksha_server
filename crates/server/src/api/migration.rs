@@ -260,8 +260,9 @@ async fn move_member(
     notify_room(state, room_id, &state.storage.joined_members(room_id)?)
 }
 
-/// `gone` if the address has moved.
+/// `gone` if the address has moved or the account is deleted.
 pub fn check_not_moved(state: &AppState, address: &str) -> ApiResult<()> {
+    super::deletion::check_exists(state, address)?;
     match state.storage.move_from(address)? {
         Some(record) => Err(AppError::Api(ApiError::gone(record))),
         None => Ok(()),

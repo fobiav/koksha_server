@@ -82,6 +82,7 @@ Federation events in `events` are told apart by the field `t`:
 | `read` | `room_id, user, event_id` | `user` read the room up to `event_id` (each server has its own `seq`) |
 | `call`, `call_declined` | | Call state (07 §7.7) |
 | `room_deleted` | `room_id, by` | The room no longer exists (§4.5.2) |
+| `deleted` | `user`, `erase` | An account of the sending server is deleted, with `erase` together with its messages, see [09-migration.md](09-migration.md) §9.5 |
 | `moved` | `record` | A person moved: a signed move record, see [09-migration.md](09-migration.md) §9.4 |
 
 Contacts:

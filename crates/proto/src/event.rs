@@ -66,6 +66,12 @@ pub enum Event {
     },
     /// A person moved to a new address (spec 09 §9.4): contacts are already updated.
     Moved { from: String, to: String },
+    /// An account is deleted (spec 09 §9.5), possibly one's own; `erased`: with all its messages.
+    Deleted {
+        user: String,
+        #[serde(default)]
+        erased: bool,
+    },
     /// A service announcement of the server (for example, "restarting soon").
     ServerNotice { text: String },
 }

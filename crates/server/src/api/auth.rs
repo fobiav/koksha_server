@@ -207,6 +207,10 @@ pub async fn register(
     device(&req.device)?;
 
     let address = state.address_of(&name);
+    // The name of a deleted account is not given to anyone else.
+    if state.storage.is_deleted(&address)? {
+        return Err(AppError::conflict("the username is taken"));
+    }
     req.profile
         .verify()
         .map_err(|e| AppError::bad_request(e.to_string()))?;

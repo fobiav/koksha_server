@@ -680,3 +680,156 @@ fn encode(s: &str) -> String {
         })
         .collect()
 }
+
+/// Alice leaves for good; Carol is on her server, Bob is on another one.
+async fn delete_alice(erase: bool) {
+    let w = World::new().await;
+    let carol = Account::new("carol", 3).on(A);
+    let carol_t = carol.register(&w.a).await;
+    let code = ok(w.a.get("/api/v0/account/invite", Some(&w.alice_t)).await)
+        .json::<PersonalInvite>()
+        .code;
+    ok(w.a
+        .post(
+            "/api/v0/contacts/requests",
+            Some(&carol_t),
+            json!({"to": w.alice.address(), "code": code}),
+        )
+        .await);
+    let dm = w.dm().await;
+    send(&w.a, &w.alice_t, &dm, "t1").await;
+    send(&w.b, &w.bob_t, &dm, "t1").await;
+    let group = ok(w
+        .a
+        .post(
+            "/api/v0/rooms",
+            Some(&w.alice_t),
+            json!({"kind": "group", "name": "G", "members": [w.bob.address(), carol.address()]}),
+        )
+        .await)
+    .json::<RoomSummary>()
+    .room_id;
+    let alone = ok(w
+        .a
+        .post(
+            "/api/v0/rooms",
+            Some(&w.alice_t),
+            json!({"kind": "group", "name": "Alone", "members": []}),
+        )
+        .await)
+    .json::<RoomSummary>()
+    .room_id;
+    let written = send(&w.a, &w.alice_t, &group, "t2").await;
+    let file =
+        ok(w.a.upload(&w.alice_t, b"picture".to_vec()).await).json::<serde_json::Value>()["uri"]
+            .as_str()
+            .and_then(|u| u.rsplit('/').next())
+            .expect("id")
+            .to_owned();
+    w.deliver().await;
+
+    let secret = w.alice.login_request("DEV_X").auth_secret;
+    let wrong = Account::new("bob", 9).login_request("DEV_X").auth_secret;
+    let bad =
+        w.a.post(
+            "/api/v0/account/delete",
+            Some(&w.alice_t),
+            json!({"auth_secret": wrong}),
+        )
+        .await;
+    assert_eq!(bad.error(), ErrorCode::Forbidden);
+    ok(w.a
+        .post(
+            "/api/v0/account/delete",
+            Some(&w.alice_t),
+            json!({"auth_secret": secret, "erase_messages": erase}),
+        )
+        .await);
+    w.deliver().await;
+
+    // Nothing can be done as Alice, and nobody else can take the name.
+    let me = w.a.get("/api/v0/me", Some(&w.alice_t)).await;
+    assert_eq!(me.status, StatusCode::UNAUTHORIZED);
+    let again =
+        w.a.post(
+            "/api/v0/auth/register",
+            None,
+            Account::new("alice", 7).on(A).register_request(),
+        )
+        .await;
+    assert_eq!(again.error(), ErrorCode::Conflict);
+
+    for (s, token) in [(&w.a, &carol_t), (&w.b, &w.bob_t)] {
+        let c: ContactsResponse = s.get("/api/v0/contacts", Some(token)).await.json();
+        assert!(c.contacts.iter().all(|c| c.user != w.alice.address()));
+        let events = s
+            .get("/api/v0/sync?limit=1000", Some(token))
+            .await
+            .json::<koksha_proto::event::SyncResponse>()
+            .items;
+        assert!(events.iter().any(|i| matches!(
+            &i.event,
+            Event::Deleted { user, erased } if *user == w.alice.address() && *erased == erase
+        )));
+        let profile = s
+            .get(&format!("/api/v0/users/{}", w.alice.address()), Some(token))
+            .await;
+        assert_eq!(profile.error(), ErrorCode::Gone);
+        // The group goes on without her; what she wrote stays or is erased.
+        let e = history(s, token, &group)
+            .await
+            .events
+            .into_iter()
+            .find(|e| e.event_id == written)
+            .expect("event");
+        assert_eq!(e.redacted, erase);
+        assert_eq!(e.content.get("ciphertext").is_none(), erase);
+        let g = rooms(s, token)
+            .await
+            .into_iter()
+            .find(|r| r.room_id == group)
+            .expect("group");
+        assert_eq!(g.member_count, 2);
+    }
+    let owner = rooms(&w.a, &carol_t)
+        .await
+        .into_iter()
+        .chain(rooms(&w.b, &w.bob_t).await)
+        .filter(|r| r.room_id == group && r.my_role == koksha_proto::room::Role::Owner)
+        .count();
+    assert_eq!(owner, 1, "the group has a new owner");
+    assert!(w.a.state.storage.room(&alone).expect("db").is_none());
+    assert!(w.a.state.storage.room(&dm).expect("db").is_none());
+
+    // Bob keeps the chat but cannot write there.
+    let kept = history(&w.b, &w.bob_t, &dm).await.events;
+    let theirs = kept
+        .iter()
+        .find(|e| e.sender == w.alice.address() && e.kind == event_type::MESSAGE)
+        .expect("message");
+    assert_eq!(theirs.redacted, erase);
+    assert!(
+        kept.iter()
+            .any(|e| e.sender == w.bob.address() && !e.redacted && e.kind == event_type::MESSAGE)
+    );
+    let r =
+        w.b.put(
+            &format!("/api/v0/rooms/{dm}/send/t9"),
+            &w.bob_t,
+            json!({"type": "message", "content": {"ciphertext": "x"}}),
+        )
+        .await;
+    assert_eq!(r.error(), ErrorCode::Gone);
+    let left = w.a.state.storage.file_size(&file).expect("db");
+    assert_eq!(left.is_none(), erase);
+}
+
+#[tokio::test]
+async fn deleted_account_leaves_messages() {
+    delete_alice(false).await;
+}
+
+#[tokio::test]
+async fn deleted_account_takes_messages_along() {
+    delete_alice(true).await;
+}

@@ -77,3 +77,12 @@ pub struct AccountBackup {
     /// base64url of the ciphertext.
     pub data: String,
 }
+
+/// `POST /account/delete` (spec 09 §9.5).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeleteAccountRequest {
+    pub auth_secret: String,
+    /// Erase all messages and files of the person for everyone too.
+    #[serde(default)]
+    pub erase_messages: bool,
+}

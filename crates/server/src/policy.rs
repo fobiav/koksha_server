@@ -214,7 +214,7 @@ impl Policy {
     /// Whether `from` may write to `to` directly, create a direct chat or add them to a group (spec
     /// 03 §3.2).
     ///
-    /// Not if either has blocked the other. Yes if they are mutual contacts, share a group or `to`
+    /// Not if either has blocked the other or `to` is deleted. Yes if they are mutual contacts, share a group or `to`
     /// has already written to `from` directly. If one of them is on another server, their half
     /// (blocks, contacts) is checked by that server with the same rule.
     pub fn can_chat(
@@ -226,6 +226,9 @@ impl Policy {
     ) -> Result<(), PolicyError> {
         if from.address == to.address {
             return Ok(());
+        }
+        if storage.is_deleted(to.address)? {
+            return Err(ApiError::new(ErrorCode::Gone, "the account is deleted").into());
         }
         // Each side is checked on its own server: here, those of this server.
         for (side, other) in [(from, to), (to, from)] {
