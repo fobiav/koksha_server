@@ -350,6 +350,11 @@ pub const MIGRATIONS: &[Migration] = &[
               );
               CREATE INDEX one_time_invites_user ON one_time_invites (user_id);",
     },
+    Migration {
+        version: 17,
+        // The right to create channels in a space (spec 03 §3.9).
+        sql: "ALTER TABLE room_members ADD COLUMN can_create_channels INTEGER NOT NULL DEFAULT 0;",
+    },
 ];
 
 /// Applies all migrations newer than the current version, each in its own transaction.

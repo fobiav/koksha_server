@@ -165,9 +165,9 @@ pub struct ChannelAccessRequest {
     pub members: Vec<String>,
 }
 
-/// `PUT /rooms/{room_id}/members/{address}/invite_right`.
+/// `PUT /rooms/{room_id}/members/{address}/invite_right` and `/channels_right`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct InviteRightRequest {
+pub struct MemberRightRequest {
     pub on: bool,
 }
 
@@ -283,6 +283,9 @@ pub struct RoomMember {
     /// May invite to the space without being an administrator.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub can_invite: bool,
+    /// May create channels in the space without being an administrator.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub can_create_channels: bool,
 }
 
 /// Room state (`GET /rooms/{room_id}`).
@@ -330,6 +333,9 @@ pub struct RoomSummary {
     /// I may invite (administrator or a separate right).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub can_invite: bool,
+    /// I may create channels in the space (administrator or a separate right).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub can_create_channels: bool,
     /// How many proposals to add a person wait for an answer (visible to administrators).
     #[serde(default, skip_serializing_if = "is_zero")]
     pub proposals: u32,

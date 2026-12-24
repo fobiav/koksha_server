@@ -117,7 +117,7 @@ Direct chats:
 ### 4.5.2 Deletion and management
 
 - `{"t":"room_deleted", room_id, by}`: the room no longer exists. A group, a space and a channel are deleted by their owner (the server in `room_id`), a direct chat by the server of either person on behalf of its user (`by`).
-- More `op`s: `invite_right`, `propose`, `answer_proposal`, `access`, `delete` (03 §3.3, §3.9).
+- More `op`s: `invite_right`, `channels_right`, `propose`, `answer_proposal`, `access`, `delete` (03 §3.3, §3.9).
 
 ## 4.6 Knowing other servers
 

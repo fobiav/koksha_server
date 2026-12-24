@@ -11,7 +11,7 @@ use koksha_proto::Event;
 use koksha_proto::federation::{FedEvent, RoomOp};
 use koksha_proto::room::{
     AnswerProposalRequest, ChannelAccessRequest, DeleteRoomRequest, DeleteScope,
-    InviteRightRequest, Membership, ProposalContent, ProposalsResponse, ReadersResponse, Role,
+    MemberRightRequest, Membership, ProposalContent, ProposalsResponse, ReadersResponse, Role,
     RoomKind, event_type,
 };
 use serde_json::json;
@@ -57,7 +57,12 @@ pub(super) async fn op_manage(
     op: &RoomOp,
 ) -> ApiResult<()> {
     match op {
-        RoomOp::InviteRight { user, on } => op_invite_right(state, who.address, room_id, user, *on),
+        RoomOp::InviteRight { user, on } => {
+            op_member_right(state, who.address, room_id, user, Right::Invite, *on)
+        }
+        RoomOp::ChannelsRight { user, on } => {
+            op_member_right(state, who.address, room_id, user, Right::Channels, *on)
+        }
         RoomOp::Propose { user } => op_propose(state, who.address, room_id, user),
         RoomOp::AnswerProposal { user, accept } => {
             op_answer(state, who, room_id, user, *accept).await
@@ -74,19 +79,27 @@ fn address(s: &str) -> String {
     s.trim().to_ascii_lowercase()
 }
 
-// --- the right to invite and proposals ------------------------------------------
+// --- separate rights and proposals ----------------------------------------------
 
-fn op_invite_right(
+/// What a member of a space may be allowed without being an administrator.
+#[derive(Clone, Copy)]
+enum Right {
+    Invite,
+    Channels,
+}
+
+fn op_member_right(
     state: &AppState,
     who: &str,
     room_id: &str,
     user: &str,
+    right: Right,
     on: bool,
 ) -> ApiResult<()> {
     let (room, _) = room_for_addr(state, who, room_id, RoomAction::Edit)?;
     if room.kind != RoomKind::Space {
         return Err(AppError::bad_request(
-            "the right to invite exists only in spaces",
+            "separate rights exist only in spaces",
         ));
     }
     let target = state
@@ -94,13 +107,20 @@ fn op_invite_right(
         .member(room_id, user)?
         .filter(|m| m.membership == Membership::Join)
         .ok_or_else(|| AppError::not_found("no such member"))?;
+    let field = match right {
+        Right::Invite => "can_invite",
+        Right::Channels => "can_create_channels",
+    };
     member_event(
         state,
         room_id,
         who,
-        &json!({"user": user, "membership": "join", "role": target.role, "can_invite": on, "by": who}),
+        &json!({"user": user, "membership": "join", "role": target.role, field: on, "by": who}),
     )?;
-    state.storage.set_can_invite(room_id, user, on)?;
+    match right {
+        Right::Invite => state.storage.set_can_invite(room_id, user, on)?,
+        Right::Channels => state.storage.set_can_create_channels(room_id, user, on)?,
+    }
     notify_room(state, room_id, &state.storage.joined_members(room_id)?)
 }
 
@@ -239,10 +259,26 @@ pub async fn invite_right(
     State(state): State<AppState>,
     CurrentUser(me): CurrentUser,
     Path((room_id, user)): Path<(String, String)>,
-    ApiJson(req): ApiJson<InviteRightRequest>,
+    ApiJson(req): ApiJson<MemberRightRequest>,
 ) -> ApiResult<StatusCode> {
     let (room, _) = room_for(&state, &me, &room_id, RoomAction::View)?;
     let op = RoomOp::InviteRight {
+        user: address(&user),
+        on: req.on,
+    };
+    run(&state, &me, &room, op).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// `PUT /api/v0/rooms/{room_id}/members/{address}/channels_right`.
+pub async fn channels_right(
+    State(state): State<AppState>,
+    CurrentUser(me): CurrentUser,
+    Path((room_id, user)): Path<(String, String)>,
+    ApiJson(req): ApiJson<MemberRightRequest>,
+) -> ApiResult<StatusCode> {
+    let (room, _) = room_for(&state, &me, &room_id, RoomAction::View)?;
+    let op = RoomOp::ChannelsRight {
         user: address(&user),
         on: req.on,
     };

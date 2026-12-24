@@ -73,6 +73,7 @@ fn member_from_row(r: &Row<'_>) -> rusqlite::Result<RoomMember> {
         role: from_text(&r.get::<_, String>(1)?)?,
         membership: from_text(&r.get::<_, String>(2)?)?,
         can_invite: r.get(3)?,
+        can_create_channels: r.get(4)?,
     })
 }
 
@@ -218,7 +219,7 @@ impl Storage {
     pub fn members(&self, room_id: &str) -> Result<Vec<RoomMember>, StorageError> {
         let conn = self.conn();
         let mut st = conn.prepare(
-            "SELECT user, role, membership, can_invite FROM room_members WHERE room_id = ?1 ORDER BY since, user",
+            "SELECT user, role, membership, can_invite, can_create_channels FROM room_members WHERE room_id = ?1 ORDER BY since, user",
         )?;
         let rows = st.query_map(params![room_id], member_from_row)?;
         Ok(rows.collect::<Result<_, _>>()?)
@@ -238,7 +239,7 @@ impl Storage {
         Ok(self
             .conn()
             .query_row(
-                "SELECT user, role, membership, can_invite FROM room_members WHERE room_id = ?1 AND user = ?2",
+                "SELECT user, role, membership, can_invite, can_create_channels FROM room_members WHERE room_id = ?1 AND user = ?2",
                 params![room_id, user],
                 member_from_row,
             )
@@ -259,6 +260,7 @@ impl Storage {
              VALUES (?1, ?2, ?3, ?4, ?5)
              ON CONFLICT(room_id, user) DO UPDATE SET
                  can_invite = can_invite AND excluded.membership = 'join',
+                 can_create_channels = can_create_channels AND excluded.membership = 'join',
                  role = excluded.role, membership = excluded.membership, since = excluded.since",
             params![room_id, user, to_text(&role)?, to_text(&membership)?, now],
         )?;
@@ -269,6 +271,20 @@ impl Storage {
     pub fn set_can_invite(&self, room_id: &str, user: &str, on: bool) -> Result<(), StorageError> {
         self.conn().execute(
             "UPDATE room_members SET can_invite = ?3 WHERE room_id = ?1 AND user = ?2",
+            params![room_id, user, on],
+        )?;
+        Ok(())
+    }
+
+    /// The right to create channels without being an administrator.
+    pub fn set_can_create_channels(
+        &self,
+        room_id: &str,
+        user: &str,
+        on: bool,
+    ) -> Result<(), StorageError> {
+        self.conn().execute(
+            "UPDATE room_members SET can_create_channels = ?3 WHERE room_id = ?1 AND user = ?2",
             params![room_id, user, on],
         )?;
         Ok(())
@@ -551,6 +567,8 @@ impl Storage {
             member_count: u32::try_from(joined.len()).unwrap_or(u32::MAX),
             last_event: self.last_event(room_id, self.cleared_seq(room_id, user)?)?,
             can_invite: me.can_invite || me.role >= Role::Admin,
+            can_create_channels: room.kind == RoomKind::Space
+                && (me.can_create_channels || me.role >= Role::Admin),
             proposals: if me.role >= Role::Admin {
                 self.proposals(room_id)?
                     .len()

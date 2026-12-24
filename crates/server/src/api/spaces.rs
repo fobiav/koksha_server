@@ -87,7 +87,7 @@ pub(super) async fn op_create_channel(
     members: &[String],
 ) -> ApiResult<String> {
     space_of(state, space_id)?;
-    room_for_addr(state, who, space_id, RoomAction::Edit)?;
+    room_for_addr(state, who, space_id, RoomAction::CreateChannel)?;
     let name = room_name(name)?;
     let channels = state.storage.channels_of(space_id)?;
     if channels.len() >= CHANNELS_MAX {

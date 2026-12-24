@@ -219,7 +219,7 @@ A space (like a Discord server) is a room of kind `space`: it has only members a
 | Request | What it does |
 | --- | --- |
 | `POST /rooms` `{kind: "space", name, members?}` | A new space; the channels "general" (text) and "Voice" are created at once |
-| `POST /rooms` `{kind: "channel", parent, name, voice?, private?, members?}` | A new channel (administrators and above). An open one gets all members of the space, a private one the creator, administrators and `members` (members of the space) |
+| `POST /rooms` `{kind: "channel", parent, name, voice?, private?, members?}` | A new channel (administrators and above, and members with the right to create channels). An open one gets all members of the space, a private one the creator, administrators and `members` (members of the space) |
 | `PATCH /rooms/{channel}` | `{name?, position?}`: rename or move a channel (administrators and above), members get a `channel` event |
 | `GET /spaces/{space}/invite` | `{space, code}`: the invite code (administrators and above; created on the first request) |
 | `POST /spaces/{space}/invite` | A new code, the previous one stops working |
@@ -234,9 +234,12 @@ A space (like a Discord server) is a room of kind `space`: it has only members a
 
 **Rights and proposals.** A member can be given the right to invite without being an administrator (`can_invite` in `member` and in the room state): they see the invite code and add people, but a new code is issued only by administrators. Other members propose: administrators see the counter `proposals` in `GET /rooms`, the list, and answer. An accepted person is added on behalf of the proposer (`can_chat` is checked for them).
 
+The right to create channels is separate too: `can_create_channels` in `member`, in the room state and in `GET /rooms`. By default only administrators and the owner have it. A member with this right creates text and voice channels, open and private; renaming, moving, access and deletion stay with administrators. Both rights end when the person leaves the space.
+
 | Request | What it does |
 | --- | --- |
 | `PUT /rooms/{space}/members/{address}/invite_right` | `{on}`: administrators and above |
+| `PUT /rooms/{space}/members/{address}/channels_right` | `{on}`: administrators and above |
 | `PUT /rooms/{space}/proposals/{address}` | propose adding a person (any member) |
 | `GET /rooms/{space}/proposals` | `{proposals: [{user, by, at}]}`: administrators and above |
 | `POST /rooms/{space}/proposals/{address}` | `{accept}`: an administrator's answer |

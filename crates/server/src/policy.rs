@@ -53,6 +53,8 @@ pub enum RoomAction {
     Kick,
     /// Name and avatar.
     Edit,
+    /// Create a channel in a space.
+    CreateChannel,
     /// Assign a role.
     SetRole,
     /// Leave.
@@ -322,6 +324,11 @@ impl Policy {
                 group_only()?;
                 at_least(Role::Admin)
             }
+            RoomAction::CreateChannel if kind != RoomKind::Space => {
+                Err(forbidden("channels are created only in spaces"))
+            }
+            RoomAction::CreateChannel if me.can_create_channels => Ok(()),
+            RoomAction::CreateChannel => at_least(Role::Admin),
             RoomAction::RedactOthers => {
                 group_only()?;
                 at_least(Role::Admin)
@@ -428,6 +435,7 @@ mod tests {
             role,
             membership: Membership::Join,
             can_invite: false,
+            can_create_channels: false,
         }
     }
 
@@ -480,6 +488,14 @@ mod tests {
         };
         assert!(act(RoomKind::Space, &user, RoomAction::Invite).is_err());
         assert!(act(RoomKind::Space, &trusted, RoomAction::Invite).is_ok());
+        let builder = RoomMember {
+            can_create_channels: true,
+            ..user.clone()
+        };
+        let create = |me: &RoomMember| act(RoomKind::Space, me, RoomAction::CreateChannel);
+        assert!(create(&admin).is_ok() && create(&builder).is_ok());
+        assert!(create(&user).is_err() && create(&trusted).is_err());
+        assert!(act(RoomKind::Space, &builder, RoomAction::Edit).is_err());
         let left = RoomMember {
             membership: Membership::Leave,
             ..user.clone()

@@ -145,6 +145,10 @@ pub fn router(state: AppState) -> Router {
             "/rooms/{room_id}/members/{address}/invite_right",
             put(manage::invite_right),
         )
+        .route(
+            "/rooms/{room_id}/members/{address}/channels_right",
+            put(manage::channels_right),
+        )
         .route("/rooms/{room_id}/access", put(manage::access))
         .route("/rooms/{room_id}/delete", post(manage::delete))
         .route("/rooms/{room_id}/proposals", get(manage::proposals))
