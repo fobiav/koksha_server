@@ -19,6 +19,10 @@ pub enum TelegramStickerKind {
 pub struct TelegramSticker {
     /// For `GET /telegram/files/{file_id}`.
     pub file_id: String,
+    /// The same sticker always has the same one, whichever bot asks; `file_id` may change. Empty from
+    /// servers before 0.1.7.
+    #[serde(default)]
+    pub unique_id: String,
     pub emoji: String,
     pub kind: TelegramStickerKind,
 }

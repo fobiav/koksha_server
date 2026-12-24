@@ -43,6 +43,8 @@ struct RawSet {
 struct RawSticker {
     file_id: String,
     #[serde(default)]
+    file_unique_id: String,
+    #[serde(default)]
     emoji: Option<String>,
     #[serde(default)]
     is_animated: bool,
@@ -128,6 +130,7 @@ async fn own_set(state: &AppState, name: &str) -> ApiResult<TelegramStickerSet> 
             .into_iter()
             .map(|s| TelegramSticker {
                 file_id: s.file_id,
+                unique_id: s.file_unique_id,
                 emoji: s.emoji.unwrap_or_default(),
                 kind: if s.is_animated {
                     TelegramStickerKind::Animated

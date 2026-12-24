@@ -320,7 +320,7 @@ async fn prefs_roundtrip_and_limits() {
 
     let r = s.put("/api/v0/me/prefs", &token, json!([1, 2])).await;
     assert_eq!(r.status, StatusCode::BAD_REQUEST);
-    let big = json!({"x": "a".repeat(70 * 1024)});
+    let big = json!({"x": "a".repeat(260 * 1024)});
     let r = s.put("/api/v0/me/prefs", &token, big).await;
     assert_eq!(r.status, StatusCode::BAD_REQUEST);
 }

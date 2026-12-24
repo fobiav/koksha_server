@@ -56,7 +56,7 @@ The order of `pinned` is the order of pinning. `muted` with `0` means forever. T
 | --- | --- |
 | `GET /me` | Own profile, preferences (`prefs`), devices |
 | `PUT /me/profile` | A new signed profile |
-| `PUT /me/prefs` | Preferences synchronized between devices (a JSON object up to 64 KB). The server reads only `discoverable`, `status`, `show_online`, `show_online_allow` and `receipts` (§3.8); the client keeps the rest encrypted in `enc` (pinned and muted chats, aliases, notes: §3.1.1). All devices get `prefs` in the stream |
+| `PUT /me/prefs` | Preferences synchronized between devices (a JSON object up to 256 KB). The server reads only `discoverable`, `status`, `show_online`, `show_online_allow` and `receipts` (§3.8); the client keeps the rest encrypted in `enc` (pinned and muted chats, aliases, notes: §3.1.1). All devices get `prefs` in the stream |
 | `GET /users/{address}` | Signed profile. A foreign address is requested over federation and cached |
 | `GET /users/search?q=` | Search → `{users: [profile]}`. An exact address always; by the beginning of the username or a part of the display name on the own and known servers, if the person allowed it (`prefs.discoverable: true`). Those who blocked you are not found |
 | `GET /contacts` | `{contacts, incoming, outgoing, blocked}`: contacts, incoming and outgoing requests, blocked addresses |
@@ -157,7 +157,7 @@ The server knows nothing about stickers: everything is in encrypted files (§3.5
 - **A sticker message** is `{body: "", sticker: {pack: <reference>, id, emoji?}, attachments: [file]}`. The picture is in `attachments` too, for clients that do not know stickers. The recipient can add the pack by `pack`. Previews and notifications show `emoji` or "Sticker".
 - **Own and added packs** are in `prefs.enc`, field `stickers: [{uri, key, sha256, name, own}]`, in the order of the panel; `own: true` means the pack can be edited.
 - **YouTube links** in text are shown by the client as a card with a preview; the server does not take part.
-- **Telegram packs.** `GET /telegram/stickers/{name}` → `{name, title, stickers: [{file_id, emoji, kind: "image"\|"animated"\|"video"}]}`, `GET /telegram/files/{file_id}` → the bytes. The client builds its own pack from them; it converts video stickers to animated WebP itself. It works (`telegram: true` in `/api/info`) if the server has a bot (`KOKSHA_TELEGRAM_TOKEN`) or knows a server that fetches packs for others (`offers.telegram`, 04 §4.6). `KOKSHA_TELEGRAM_PROXY` is for servers that cannot reach Telegram directly.
+- **Telegram packs.** `GET /telegram/stickers/{name}` → `{name, title, stickers: [{file_id, unique_id, emoji, kind: "image"\|"animated"\|"video"}]}`, `GET /telegram/files/{file_id}` → the bytes. The client builds its own pack from them; it converts video stickers to animated WebP itself. In the pack file it keeps `telegram: {set, title, seen: [unique_id]}` and `telegram: unique_id` at every sticker, and once a day asks for the set again: new stickers are added, those gone from the set are removed, those the person removed do not come back. It works (`telegram: true` in `/api/info`) if the server has a bot (`KOKSHA_TELEGRAM_TOKEN`) or knows a server that fetches packs for others (`offers.telegram`, 04 §4.6). `KOKSHA_TELEGRAM_PROXY` is for servers that cannot reach Telegram directly.
 
 ### 3.4.4 Pinned messages
 

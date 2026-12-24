@@ -198,7 +198,7 @@ async fn telegram_through_another_server() {
                 get(|| async {
                     Json(
                         json!({"ok": true, "result": {"name": "cats", "title": "Cats",
-                        "stickers": [{"file_id": "f1", "emoji": "🐱"}]}}),
+                        "stickers": [{"file_id": "f1", "file_unique_id": "u1", "emoji": "🐱"}]}}),
                     )
                 }),
             )
@@ -225,6 +225,7 @@ async fn telegram_through_another_server() {
         .await
         .json();
     assert_eq!(set.stickers[0].file_id, "f1@b.test");
+    assert_eq!(set.stickers[0].unique_id, "u1");
     let r = a
         .get("/api/v0/telegram/files/f1@b.test", Some(&alice))
         .await;
