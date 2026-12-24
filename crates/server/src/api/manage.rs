@@ -18,8 +18,7 @@ use serde_json::json;
 
 use super::extract::{ApiJson, CurrentUser};
 use super::rooms::{
-    append, federate, member_event, notify_room, op_invite_local_party, op_remove_quiet, room_for,
-    room_for_addr,
+    append, federate, member_event, notify_room, op_remove_quiet, room_for, room_for_addr,
 };
 use super::rooms_remote::{self, remote_owner};
 use super::spaces::add_to_channel;
@@ -64,9 +63,7 @@ pub(super) async fn op_manage(
             op_member_right(state, who.address, room_id, user, Right::Channels, *on)
         }
         RoomOp::Propose { user } => op_propose(state, who.address, room_id, user),
-        RoomOp::AnswerProposal { user, accept } => {
-            op_answer(state, who, room_id, user, *accept).await
-        }
+        RoomOp::AnswerProposal { user, accept } => op_answer(state, who, room_id, user, *accept),
         RoomOp::Access { private, members } => {
             op_access(state, who.address, room_id, *private, members).await
         }
@@ -176,9 +173,8 @@ fn op_propose(state: &AppState, who: &str, room_id: &str, user: &str) -> ApiResu
     )
 }
 
-/// When accepting, the administrator adds the person on behalf of the proposer: it is they who know
-/// the person.
-async fn op_answer(
+/// An accepted person is not added: the administrator's client sends them an invite.
+fn op_answer(
     state: &AppState,
     who: &Party<'_>,
     room_id: &str,
@@ -186,21 +182,13 @@ async fn op_answer(
     accept: bool,
 ) -> ApiResult<()> {
     room_for_addr(state, who.address, room_id, RoomAction::Edit)?;
-    let proposal = state
+    if !state
         .storage
         .proposals(room_id)?
-        .into_iter()
-        .find(|p| p.user == user)
-        .ok_or_else(|| AppError::not_found("no such proposal"))?;
-    if accept {
-        let by = match state.local_name(&proposal.by) {
-            Some(name) => state.storage.user_by_name(name)?.map(|u| u.id).map_or_else(
-                || Party::remote(&proposal.by),
-                |id| Party::local(id, &proposal.by),
-            ),
-            None => Party::remote(&proposal.by),
-        };
-        op_invite_local_party(state, &by, who, room_id, user).await?;
+        .iter()
+        .any(|p| p.user == user)
+    {
+        return Err(AppError::not_found("no such proposal"));
     }
     proposal_event(
         state,
