@@ -18,7 +18,7 @@ You need a VPS with Debian or Ubuntu that you can reach over SSH. A domain is re
 1. Install [Koksha](https://github.com/fobiav/koksha/releases) and open **Set up your own server** on the first screen.
 2. Enter the server's IP address and the SSH password or key.
 3. Enter your domain, or leave the one suggested by the app (it looks like `1-2-3-4.sslip.io` and needs no setup).
-4. When the installation finishes, register on your server. The first registered user is its administrator.
+4. When the installation finishes, register on your server. The first registered user is its administrator. Other people come with one-time invites: "Invite a friend" in the app. The people you invite can invite others the same way, their guests cannot.
 
 The app does not store the SSH password or key.
 
@@ -29,7 +29,7 @@ curl -fsSLO https://raw.githubusercontent.com/fobiav/koksha_server/main/crates/d
 sudo INSTALL_DOMAIN=chat.example.org bash install.sh
 ```
 
-The script installs Docker if needed, starts the server, Caddy (HTTPS certificates) and LiveKit (calls), and prints the server address and the invite code. Files are in `/opt/koksha`.
+The script installs Docker if needed, starts the server, Caddy (HTTPS certificates) and LiveKit (calls), and prints the server address and the invite code for the first account. Files are in `/opt/koksha`.
 
 | Command | What it does |
 | --- | --- |

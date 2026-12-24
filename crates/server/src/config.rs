@@ -43,6 +43,8 @@ pub struct Config {
     pub public_url: String,
     pub registration: RegistrationMode,
     pub invite_code: Option<String>,
+    /// The invite code works for everyone, not only for the first account.
+    pub shared_invite: bool,
     /// Largest file size, bytes.
     pub file_max_bytes: u64,
     /// How many bytes of files one person can upload; 0 — no limit.
@@ -275,6 +277,7 @@ impl Config {
             public_url: get(PUBLIC_URL).trim().trim_end_matches('/').to_owned(),
             registration,
             invite_code,
+            shared_invite: on_off(SHARED_INVITE)?,
             file_max_bytes: file_max_mb * 1024 * 1024,
             file_quota_bytes: file_quota_mb * 1024 * 1024,
             disk_reserve_bytes: disk_reserve_mb * 1024 * 1024,

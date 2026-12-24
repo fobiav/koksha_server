@@ -52,7 +52,7 @@ https://<domain>/join#invite=<code>
 ```
 
 - The first form opens the app. The second works without it: at `/join` the server gives a short page with the same `koksha://` link.
-- The code is the server's ordinary invite code (`KOKSHA_INVITE_CODE`). A PC server is in the `invite` mode by default.
+- The code is the server's own invite code (`KOKSHA_INVITE_CODE`), which on a PC server works for everyone (`KOKSHA_SHARED_INVITE=on`). A PC server is in the `invite` mode by default.
 - In the `local` mode the link has the address in the local network (`http://192.168.1.5:3000`).
 
 ## 10.6 Finding servers
