@@ -99,6 +99,12 @@ pub const TELEGRAM: Limit = Limit {
     window: Duration::from_secs(600),
 };
 
+/// Greeting the silent servers again before the next round.
+pub const GREET_AGAIN: Limit = Limit {
+    limit: 1,
+    window: Duration::from_secs(15),
+};
+
 /// Federation requests of one server.
 pub const FEDERATION: Limit = Limit {
     limit: 600,

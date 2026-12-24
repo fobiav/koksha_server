@@ -15,6 +15,7 @@ use serde::Deserialize;
 use super::extract::{CurrentUser, Signed};
 use super::{ApiResult, AppError};
 use crate::AppState;
+use crate::federation::FedError;
 use crate::federation::transport::OutRequest;
 use crate::ratelimit;
 
@@ -23,6 +24,8 @@ const API: &str = "https://api.telegram.org";
 const FILE_MAX: usize = 1024 * 1024;
 /// How many other servers to ask for one set.
 const HELPERS_MAX: usize = 3;
+/// Wait this long at most when Telegram asks to slow down, s.
+const WAIT_MAX: u64 = 8;
 
 #[derive(Deserialize)]
 struct Answer<T> {
@@ -30,6 +33,20 @@ struct Answer<T> {
     #[serde(default)]
     description: Option<String>,
     result: Option<T>,
+    #[serde(default)]
+    parameters: Option<Parameters>,
+}
+
+#[derive(Deserialize)]
+struct Parameters {
+    #[serde(default)]
+    retry_after: Option<u64>,
+}
+
+impl<T> Answer<T> {
+    fn wait(&self) -> Option<u64> {
+        self.parameters.as_ref()?.retry_after
+    }
 }
 
 #[derive(Deserialize)]
@@ -78,11 +95,13 @@ async fn fetch(state: &AppState, url: String) -> ApiResult<Vec<u8>> {
         long: false,
     };
     // The URL contains the bot token: it must not get into an error or the log.
-    let res = tokio::time::timeout(Duration::from_secs(20), state.outside.send(req))
-        .await
-        .map_err(|_| unavailable("Telegram does not answer"))?
-        .map_err(|_| unavailable("Telegram does not answer"))?;
-    Ok(res.body)
+    match tokio::time::timeout(Duration::from_secs(20), state.outside.send(req)).await {
+        Ok(Ok(res)) => Ok(res.body),
+        _ => {
+            tracing::warn!("Telegram does not answer");
+            Err(unavailable("Telegram does not answer"))
+        }
+    }
 }
 
 async fn call<T: serde::de::DeserializeOwned>(
@@ -91,9 +110,24 @@ async fn call<T: serde::de::DeserializeOwned>(
     query: &str,
 ) -> ApiResult<T> {
     let token = token(state)?;
-    let body = fetch(state, format!("{API}/bot{token}/{method}?{query}")).await?;
-    let answer: Answer<T> = serde_json::from_slice(&body)
-        .map_err(|_| unavailable("unexpected answer from Telegram"))?;
+    let url = format!("{API}/bot{token}/{method}?{query}");
+    let ask = || async {
+        let body = fetch(state, url.clone()).await?;
+        serde_json::from_slice::<Answer<T>>(&body)
+            .map_err(|_| unavailable("unexpected answer from Telegram"))
+    };
+    let mut answer = ask().await?;
+    // Too many requests: Telegram says when to come again.
+    if let Some(wait) = answer.wait() {
+        tracing::warn!("Telegram asks to wait {wait} s");
+        if wait <= WAIT_MAX {
+            tokio::time::sleep(Duration::from_secs(wait)).await;
+            answer = ask().await?;
+        }
+        if answer.wait().is_some() {
+            return Err(unavailable("too many requests to Telegram"));
+        }
+    }
     match answer.result {
         Some(r) if answer.ok => Ok(r),
         _ => Err(AppError::not_found(format!(
@@ -157,34 +191,51 @@ async fn own_file(state: &AppState, file_id: &str) -> ApiResult<Vec<u8>> {
     Ok(bytes)
 }
 
-/// Asks other servers for the set. They learn its name but not who asked.
-async fn helped_set(state: &AppState, name: &str) -> Option<TelegramStickerSet> {
-    for domain in state.peers.with_telegram().into_iter().take(HELPERS_MAX) {
-        let path = format!("{PREFIX}/telegram/stickers/{name}");
-        let got: Result<TelegramStickerSet, _> = state
-            .federation
-            .call(&domain, Method::GET, &path, None::<&()>)
-            .await;
-        match got {
-            Ok(mut set) => {
-                for s in &mut set.stickers {
-                    s.file_id = format!("{}{AT}{domain}", s.file_id);
+/// Asks other servers for the set. They learn its name but not who asked. `None`: nobody
+/// offers help.
+async fn helped_set(state: &AppState, name: &str) -> Option<ApiResult<TelegramStickerSet>> {
+    let path = format!("{PREFIX}/telegram/stickers/{name}");
+    let mut failed = None;
+    for again in [false, true] {
+        if again {
+            super::peers::greet_missing(state).await;
+        }
+        for domain in state.peers.with_telegram().into_iter().take(HELPERS_MAX) {
+            let got: Result<TelegramStickerSet, _> = state
+                .federation
+                .call(&domain, Method::GET, &path, None::<&()>)
+                .await;
+            match got {
+                Ok(mut set) => {
+                    for s in &mut set.stickers {
+                        s.file_id = format!("{}{AT}{domain}", s.file_id);
+                    }
+                    return Some(Ok(set));
                 }
-                return Some(set);
+                Err(e) => {
+                    tracing::warn!(%domain, "Telegram through another server: {e}");
+                    // It answered: there is no such set.
+                    if let FedError::Remote(e) = &e
+                        && e.code == ErrorCode::NotFound
+                    {
+                        return Some(Err(AppError::Api(e.clone())));
+                    }
+                    failed = Some(Err(AppError::Api(e.into_api())));
+                }
             }
-            Err(e) => tracing::info!(%domain, "Telegram through another server: {e}"),
         }
     }
-    None
+    failed
 }
 
 async fn helped_file(state: &AppState, domain: &str, file_id: &str) -> ApiResult<Vec<u8>> {
     let path = format!("{PREFIX}/telegram/files/{file_id}");
-    let mut body = state
-        .federation
-        .fetch(domain, &path)
-        .await
-        .map_err(|e| AppError::Api(e.into_api()))?;
+    let mut got = state.federation.fetch(domain, &path).await;
+    if let Err(FedError::Unavailable(e)) = &got {
+        tracing::warn!(%domain, "a sticker through another server: {e}");
+        got = state.federation.fetch(domain, &path).await;
+    }
+    let mut body = got.map_err(|e| AppError::Api(e.into_api()))?;
     let mut out = Vec::new();
     while let Some(chunk) = body.next().await {
         out.extend_from_slice(&chunk.map_err(unavailable)?);
@@ -213,7 +264,7 @@ pub async fn sticker_set(
         Err(_) => true,
     };
     if retry && let Some(set) = helped_set(&state, &name).await {
-        return Ok(Json(set));
+        return set.map(Json);
     }
     own.map(Json)
 }
@@ -234,8 +285,15 @@ pub async fn file(
     }
     match from {
         // Only servers that offered help, not any domain from the request.
-        Some(d) if state.peers.offers(d).telegram => helped_file(&state, d, id).await,
-        Some(_) => Err(AppError::bad_request("bad file_id")),
+        Some(d) => {
+            if !state.peers.offers(d).telegram {
+                super::peers::greet_missing(&state).await;
+            }
+            if !state.peers.offers(d).telegram {
+                return Err(AppError::bad_request("bad file_id"));
+            }
+            helped_file(&state, d, id).await
+        }
         None => own_file(&state, id).await,
     }
 }

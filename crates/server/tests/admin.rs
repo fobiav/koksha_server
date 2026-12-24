@@ -216,10 +216,11 @@ async fn telegram_through_another_server() {
     // Has a bot but does not lend it.
     let c = TestServer::federated(&net, C, |c| c.telegram_token = Some("1:AA".into()));
     let alice = Account::new("alice", 1).on(A).register(&a).await;
-    let r = a.get("/api/v0/telegram/stickers/cats", Some(&alice)).await;
-    assert_eq!(r.status, StatusCode::FORBIDDEN);
-
+    // `b` was restarting when `a` greeted everyone: it is greeted again when needed.
+    net.set_online(B, false);
     api::refresh_peers(&a.state).await;
+    assert!(a.state.peers.with_telegram().is_empty());
+    net.set_online(B, true);
     let set: TelegramStickerSet = a
         .get("/api/v0/telegram/stickers/cats", Some(&alice))
         .await
