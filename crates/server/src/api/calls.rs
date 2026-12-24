@@ -55,6 +55,7 @@ fn needed(action: CallAction) -> RoomAction {
 /// Sends the new call state to room members (own ones and the servers of the others).
 pub fn publish_change(state: &AppState, change: CallChange) -> ApiResult<()> {
     let room_id = change.room_id().to_owned();
+    state.calls.save(&state.storage)?;
     if let CallChange::Ended { log: Some(log), .. } = &change {
         write_log(state, &room_id, log)?;
     }
@@ -250,7 +251,10 @@ async fn act(
             }),
         )
         .await?;
-    state.calls.set_mirror(room_id, res.call.clone());
+    if state.calls.get(room_id) != res.call {
+        state.calls.set_mirror(room_id, res.call.clone());
+        state.calls.save(&state.storage)?;
+    }
     Ok(res)
 }
 
@@ -266,6 +270,7 @@ pub fn import_call(
         return Err(AppError::bad_request("the call belongs to another room"));
     }
     state.calls.set_mirror(room_id, call.clone());
+    state.calls.save(&state.storage)?;
     let users = state.local_ids(&state.storage.joined_members(room_id)?)?;
     state.events.send(
         &users,

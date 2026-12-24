@@ -57,7 +57,7 @@ The LiveKit room name is `koksha_` and the first 32 hex digits of the SHA-256 of
 | `call` | `{room_id, call}`: a call started, someone joined or left. `call: null`: the call ended |
 | `call_declined` | `{room_id, call_id, user}`: a member of the room declined the call |
 
-Both are stored in the stream like other events, so a device that connects later learns about the current call. The server keeps call state in memory: after a restart there are no calls and clients join again.
+Both are stored in the stream like other events, so a device that connects later learns about the current call. Calls survive a restart of the server: it goes on with the same `call_id` and members, and every device again has 90 seconds to send `ping`. Participants stay connected to LiveKit meanwhile. A client that loses LiveKit without having left (the call server was restarted) sends `join` again and connects with the new token.
 
 ## 7.6 Encryption of a call
 

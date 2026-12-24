@@ -1,5 +1,6 @@
-//! Call state (spec 07 §7.2). Kept in memory: a call lives while it has devices and does not
-//! survive a server restart.
+//! Call state (spec 07 §7.2). Kept in memory: a call lives while it has devices. A copy goes to
+//! the database after every change (`save`), so a restarted server goes on with the same calls:
+//! the participants stay connected to LiveKit meanwhile.
 //!
 //! This only tracks who is in a call. Rights are checked by the policy, events are sent by the
 //! handler through the bus, stale participants are removed by a scheduled task (`expire`).
@@ -10,9 +11,15 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use koksha_proto::call::{CallMember, CallState};
 use koksha_proto::encoding::b64_encode;
 use koksha_proto::room::CallLog;
+use serde::{Deserialize, Serialize};
 
 use crate::crypto::random_bytes;
+use crate::storage::{Storage, StorageError};
 
+/// Where the copy of the calls is.
+const SAVED: &str = "calls";
+
+#[derive(Clone, Serialize, Deserialize)]
 struct Entry {
     state: CallState,
     /// The last `ping` of each device (in the order of `state.members`), ms.
@@ -83,14 +90,57 @@ impl CallChange {
     }
 }
 
+/// The copy in the database.
+#[derive(Default, Serialize, Deserialize)]
+struct Saved {
+    calls: HashMap<String, Entry>,
+    mirrors: HashMap<String, CallState>,
+}
+
 #[derive(Clone, Default)]
 pub struct Calls {
     inner: Arc<Mutex<HashMap<String, Entry>>>,
     /// Calls run by another server (the one in `room_id`): the last state it sent. Only for `get`.
     mirrors: Arc<Mutex<HashMap<String, CallState>>>,
+    /// Copies are written one by one, so an older one never replaces a newer one.
+    saving: Arc<Mutex<()>>,
 }
 
 impl Calls {
+    /// The calls from before the restart. Every device has the usual time to show up again,
+    /// however long the server was down.
+    pub fn restore(storage: &Storage, now: i64) -> Result<Self, StorageError> {
+        let saved: Saved = storage
+            .kv_get(SAVED)?
+            .and_then(|json| serde_json::from_str(&json).ok())
+            .unwrap_or_default();
+        let mut calls = saved.calls;
+        for e in calls.values_mut() {
+            e.seen = vec![now; e.state.members.len()];
+        }
+        Ok(Self {
+            inner: Arc::new(Mutex::new(calls)),
+            mirrors: Arc::new(Mutex::new(saved.mirrors)),
+            saving: Arc::default(),
+        })
+    }
+
+    /// Writes a copy to the database; called after every change except `ping`.
+    pub fn save(&self, storage: &Storage) -> Result<(), StorageError> {
+        let _one_by_one = self.saving.lock().unwrap_or_else(|e| e.into_inner());
+        let saved = Saved {
+            calls: self.lock().clone(),
+            mirrors: self
+                .mirrors
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone(),
+        };
+        // These types always turn into JSON.
+        let json = serde_json::to_string(&saved).unwrap_or_default();
+        storage.kv_set(SAVED, &json)
+    }
+
     fn lock(&self) -> MutexGuard<'_, HashMap<String, Entry>> {
         // A poisoned lock: the data inside is intact (all changes are atomic).
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
@@ -325,6 +375,30 @@ mod tests {
         };
         assert!(log.missed());
         assert_eq!(log.duration, 0);
+    }
+
+    #[test]
+    fn calls_survive_a_restart() {
+        let storage = Storage::in_memory().expect("storage");
+        let calls = Calls::restore(&storage, 0).expect("nothing saved yet");
+        let (before, _) = calls.join("!r", "a@x", "D1", 100);
+        calls.set_mirror("!far@y", Some(before.clone()));
+        calls.save(&storage).expect("save");
+
+        // The server was down for long: the device still has time to show up.
+        let calls = Calls::restore(&storage, 900_000).expect("restore");
+        assert_eq!(calls.get("!r"), Some(before.clone()));
+        assert_eq!(calls.get("!far@y"), Some(before));
+        assert!(calls.expire(810_000, 900_000).is_empty());
+        assert!(calls.ping("!r", "a@x", "D1", 930_000));
+        assert_eq!(calls.expire(940_000, 940_000).len(), 1);
+        calls.save(&storage).expect("save");
+        assert_eq!(
+            Calls::restore(&storage, 950_000)
+                .expect("restore")
+                .get("!r"),
+            None
+        );
     }
 
     #[test]
