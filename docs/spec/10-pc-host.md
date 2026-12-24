@@ -51,7 +51,7 @@ koksha://join?server=<API address>&invite=<code>
 https://<domain>/join#invite=<code>
 ```
 
-- The first form opens the app. The second works without it: at `/join` the server gives a short page with the same `koksha://` link.
+- The first form opens the app. The second works without it: at `/join` the server gives a page with links to the latest version of the app and a button with the same `koksha://` link: after installing, the person presses it and registration continues in the app.
 - The code is the server's own invite code (`KOKSHA_INVITE_CODE`), it registers the first account; friends then come with one-time invites (03 §3.1.2). A PC server is in the `invite` mode by default.
 - In the `local` mode the link has the address in the local network (`http://192.168.1.5:3000`).
 

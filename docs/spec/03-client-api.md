@@ -39,7 +39,7 @@ Errors: `conflict`: the name is taken; `forbidden`: registration is closed or th
 ### 3.1.1 Client preferences in `prefs.enc`
 
 `enc` is base64 of XChaCha20-Poly1305 (the key is HKDF-SHA256 of the identity key seed, salt `koksha prefs`, info `enc`: it does not change with the password or a move) over the JSON
-`{pinned: [room_id], muted: {room_id: until_ms | 0}, unread: [room_id], aliases: {address: name}, notes: {address: text}, stickers: [pack reference + own], no_rec: true?}` (packs: §3.4.3; `no_rec` forbids recording calls with me, 07 §7.8).
+`{pinned: [room_id], muted: {room_id: until_ms | 0}, unread: [room_id], aliases: {address: name}, notes: {address: text}, stickers: [pack reference + own], no_rec: true?, dismissed: [event_id]?}` (packs: §3.4.3; `no_rec` forbids recording calls with me, 07 §7.8; `dismissed` — messages deleted only for me, the latest 1500).
 The order of `pinned` is the order of pinning. `muted` with `0` means forever. The client keeps unknown fields as they are.
 
 ### 3.1.2 First and last name, administrators, personal invite
@@ -152,12 +152,12 @@ A client MUST skip unknown fields.
 
 The server knows nothing about stickers: everything is in encrypted files (§3.5) and in message content.
 
-- **A pack** is an encrypted file with the JSON `{v: 1, name, stickers: [{id, emoji?, file: {uri, name, mime, size, key, sha256}}]}`. Pictures are separate encrypted files: PNG, WebP, GIF or gzipped Lottie (`application/x-tgsticker`), up to 512 KB, up to 120 in a pack.
+- **A pack** is an encrypted file with the JSON `{v: 1, name, stickers: [{id, emoji?, file: {uri, name, mime, size, key, sha256}}]}`. Pictures are separate encrypted files: PNG, WebP, GIF, gzipped Lottie (`application/x-tgsticker`) or a silent WebM clip (`video/webm`), up to 512 KB, up to 120 in a pack.
 - **A pack reference** is `{uri, key, sha256, name}`. Whoever knows the reference can download and decrypt the pack. A pack never changes: an edit is a new file and a new reference; others keep the previous version until they add the new one.
 - **A sticker message** is `{body: "", sticker: {pack: <reference>, id, emoji?}, attachments: [file]}`. The picture is in `attachments` too, for clients that do not know stickers. The recipient can add the pack by `pack`. Previews and notifications show `emoji` or "Sticker".
 - **Own and added packs** are in `prefs.enc`, field `stickers: [{uri, key, sha256, name, own}]`, in the order of the panel; `own: true` means the pack can be edited.
 - **YouTube links** in text are shown by the client as a card with a preview; the server does not take part.
-- **Telegram packs.** `GET /telegram/stickers/{name}` → `{name, title, stickers: [{file_id, unique_id, emoji, kind: "image"\|"animated"\|"video"}]}`, `GET /telegram/files/{file_id}` → the bytes. The client builds its own pack from them; it converts video stickers to animated WebP itself. In the pack file it keeps `telegram: {set, title, seen: [unique_id]}` and `telegram: unique_id` at every sticker, and once a day asks for the set again: new stickers are added, those gone from the set are removed, those the person removed do not come back. It works (`telegram: true` in `/api/info`) if the server has a bot (`KOKSHA_TELEGRAM_TOKEN`) or knows a server that fetches packs for others (`offers.telegram`, 04 §4.6). `KOKSHA_TELEGRAM_PROXY` is for servers that cannot reach Telegram directly.
+- **Telegram packs.** `GET /telegram/stickers/{name}` → `{name, title, stickers: [{file_id, unique_id, emoji, kind: "image"\|"animated"\|"video"}]}`, `GET /telegram/files/{file_id}` → the bytes. The client builds its own pack from them; video stickers stay the original `video/webm`. In the pack file it keeps `telegram: {set, title, seen: [unique_id]}` and `telegram: unique_id` at every sticker, and once a day asks for the set again: new stickers are added, those gone from the set are removed, those the person removed do not come back. It works (`telegram: true` in `/api/info`) if the server has a bot (`KOKSHA_TELEGRAM_TOKEN`) or knows a server that fetches packs for others (`offers.telegram`, 04 §4.6). `KOKSHA_TELEGRAM_PROXY` is for servers that cannot reach Telegram directly.
 
 ### 3.4.4 Pinned messages
 

@@ -45,3 +45,32 @@ async fn unknown_path_uses_error_format() {
     let err: ApiError = serde_json::from_slice(&body).expect("json");
     assert_eq!(err.code, ErrorCode::NotFound);
 }
+
+#[tokio::test]
+async fn invite_page_is_filled_in() {
+    let (status, body) = get("/join").await;
+    assert_eq!(status, StatusCode::OK);
+    let page = String::from_utf8(body.to_vec()).expect("text");
+    assert!(!page.contains("{{"), "a placeholder is left");
+    assert!(page.contains("koksha://join?server="));
+
+    // Every language has every text the page asks for.
+    let (_, rest) = page
+        .split_once(r#"type="application/json">"#)
+        .expect("texts");
+    let (json, _) = rest.split_once("</script>").expect("end of texts");
+    let texts: std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>> =
+        serde_json::from_str(json).expect("json");
+    let wanted: Vec<&str> = page
+        .split(r#"data-text=""#)
+        .skip(1)
+        .filter_map(|p| p.split('"').next())
+        .collect();
+    assert!(wanted.len() > 10);
+    for (language, own) in &texts {
+        assert_eq!(own.len(), texts["en"].len(), "{language}");
+        for key in &wanted {
+            assert!(own.contains_key(*key), "{language}: {key}");
+        }
+    }
+}

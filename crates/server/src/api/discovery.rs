@@ -20,36 +20,22 @@ pub async fn well_known(State(state): State<AppState>) -> Json<WellKnown> {
     })
 }
 
-/// `GET /join`: the page of an invite link (spec 10 §10.5). The invite code goes after `#` and does
-/// not reach the server: the page builds a `koksha://join` link from it (for an invite to a space,
-/// `space` and `code`, spec 03 §3.9).
+/// Where the released app is downloaded from; the links always lead to the latest version.
+const APP_FILES: &str = "https://github.com/fobiav/koksha/releases/latest/download";
+
+/// `GET /join`: the page of an invite link (spec 10 §10.5): download the app, then open the invite
+/// in it. The invite code goes after `#` and does not reach the server: the page builds a
+/// `koksha://join` link from it (for an invite to a space, `space` and `code`, spec 03 §3.9). The
+/// texts are in `join/texts.json`, the browser picks the language.
 pub async fn join_page(State(state): State<AppState>) -> axum::response::Html<String> {
-    let api = query_escape(&state.config.public_url);
-    let name = html_escape(&state.config.server_name);
-    let domain = html_escape(&state.config.domain);
-    axum::response::Html(format!(
-        r#"<!doctype html>
-<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
-<title>{name}</title></head>
-<body style="font-family:sans-serif;max-width:32em;margin:3em auto;padding:0 1em">
-<h1>{name}</h1>
-<p>You are invited to a Koksha server.</p>
-<p><a id="open" href="koksha://join?server={api}">Open in Koksha</a></p>
-<p>If the app did not open: choose "Another server" on the registration screen and paste
-this whole link, or the server address and then the code.</p>
-<p>Server address: <b>{domain}</b></p>
-<p id="code" hidden>Invite code: <b id="invite"></b></p>
-<p>No app yet? Install it and open the link again.</p>
-<script>
-var h=new URLSearchParams(location.hash.slice(1)),o=document.getElementById("open"),c=h.get("invite");
-if(c){{o.href+="&invite="+encodeURIComponent(c);
-var f=h.get("from");if(f)o.href+="&from="+encodeURIComponent(f);
-document.getElementById("invite").textContent=c;document.getElementById("code").hidden=false;}}
-var sp=h.get("space"),sc=h.get("code");
-if(sp&&sc){{o.href+="&space="+encodeURIComponent(sp)+"&code="+encodeURIComponent(sc);}}
-</script>
-</body></html>"#
-    ))
+    // Our own values go first: the server's name may contain anything, also a placeholder.
+    let page = include_str!("join/page.html")
+        .replace("{{texts}}", include_str!("join/texts.json"))
+        .replace("{{files}}", APP_FILES)
+        .replace("{{api}}", &query_escape(&state.config.public_url))
+        .replace("{{domain}}", &html_escape(&state.config.domain))
+        .replace("{{name}}", &html_escape(&state.config.server_name));
+    axum::response::Html(page)
 }
 
 fn html_escape(s: &str) -> String {
