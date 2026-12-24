@@ -124,6 +124,7 @@ Direct chats:
 
 - A server starts with the domains in `KOKSHA_SEEDS`, and with its relay if it has one. Once an hour it greets (`GET /hello`) every server it knows (an exchange within the last 30 days) and up to 30 new ones heard of from them. An administrator can add a server by its domain in the panel (03 §3.12).
 - From `.well-known` of a greeted server its `offers` (02 §2.1) are remembered: who keeps account copies and who fetches Telegram packs.
+- A server that did not answer the greeting is greeted again as soon as its help is needed (a Telegram pack), not only in the next round.
 - A server that does not answer is remembered as down since the first failure; this shows how reliable it is when a backup server is chosen (09 §9.3.1).
 
 ## 4.7 Safety and load

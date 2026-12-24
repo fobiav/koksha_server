@@ -22,6 +22,7 @@ use crate::AppState;
 use crate::clock::now_ms;
 use crate::federation::FedError;
 use crate::federation::remote::PEER_FRESH_MS;
+use crate::ratelimit;
 
 /// How many known servers to greet per round, and how many at a time.
 const GREET_MAX: u32 = 200;
@@ -51,6 +52,13 @@ impl Peers {
             .write()
             .unwrap_or_else(|e| e.into_inner())
             .remove(domain);
+    }
+
+    fn has(&self, domain: &str) -> bool {
+        self.0
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains_key(domain)
     }
 
     pub fn offers(&self, domain: &str) -> Offers {
@@ -124,30 +132,52 @@ async fn greet_all(state: &AppState, domains: Vec<String>) -> Vec<String> {
         .concat()
 }
 
+/// Servers known by the settings, by backup copies and by earlier contacts.
+fn known(state: &AppState) -> Result<BTreeSet<String>, crate::storage::StorageError> {
+    let mut all: BTreeSet<String> = state.config.seeds.iter().cloned().collect();
+    all.extend(state.config.federation.trusted.iter().cloned());
+    all.extend(state.storage.backup_servers()?);
+    all.extend(state.federation.relay_domain());
+    all.extend(
+        state
+            .storage
+            .fed_peers(now_ms() - PEER_FRESH_MS, GREET_MAX)?
+            .into_iter()
+            .map(|p| p.domain),
+    );
+    all.remove(&state.config.domain);
+    Ok(all)
+}
+
+/// Greets the servers that did not answer last time: one that was being restarted then
+/// must not be missed until the next round. At most once in [`ratelimit::GREET_AGAIN`].
+pub async fn greet_missing(state: &AppState) {
+    if !state.config.federation.enabled
+        || state
+            .limits
+            .hit("greet:missing", ratelimit::GREET_AGAIN)
+            .is_err()
+    {
+        return;
+    }
+    match known(state) {
+        Ok(all) => {
+            let missing = all.into_iter().filter(|d| !state.peers.has(d)).collect();
+            greet_all(state, missing).await;
+        }
+        Err(e) => tracing::error!("peers: {e}"),
+    }
+}
+
 /// Scheduler job: greet everyone, get to know their acquaintances, assign backup servers.
 pub async fn refresh(state: &AppState) {
     if !state.config.federation.enabled {
         return;
     }
-    let known = || -> Result<BTreeSet<String>, crate::storage::StorageError> {
-        let mut all: BTreeSet<String> = state.config.seeds.iter().cloned().collect();
-        all.extend(state.config.federation.trusted.iter().cloned());
-        all.extend(state.storage.backup_servers()?);
-        all.extend(state.federation.relay_domain());
-        all.extend(
-            state
-                .storage
-                .fed_peers(now_ms() - PEER_FRESH_MS, GREET_MAX)?
-                .into_iter()
-                .map(|p| p.domain),
-        );
-        Ok(all)
-    };
-    let mut seen = match known() {
+    let mut seen = match known(state) {
         Ok(k) => k,
         Err(e) => return tracing::error!("peers: {e}"),
     };
-    seen.remove(&state.config.domain);
     let heard = greet_all(state, seen.iter().cloned().collect()).await;
     seen.insert(state.config.domain.clone());
     let new: Vec<String> = heard
