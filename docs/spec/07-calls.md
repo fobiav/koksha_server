@@ -97,14 +97,14 @@ Participants exchange messages over the LiveKit data channel (`publishData`, rel
 
 **`rec`: recording:**
 - `{t: "hello"}`: a newcomer asks for the state; everyone answers `{t: "state", no_rec, rec, stream?}`: whether they forbid recording (`no_rec` from `prefs.enc`, 03 §3.1.1), whether they are recording the talk and whose share they record (`stream` = `address|device`). `state` is repeated on every change;
-- `{t: "ask", id}`: a request to record the talk, `{t: "answer", id, ok}`: the answer.
+- `{t: "ask", id}`: a request to record the talk, `{t: "answer", id, ok}`: the answer. `{t: "ask", id, what: "voice", to: [address|device]}`: the sender records a share and asks each of `to` whether their voice may be in it.
 
 **`ctl`: remote control** (every message has an addressee, `to` = `address|device`):
 - `{t: "ask", to}`: a viewer of the share asks for control; `{t: "grant", to, w, h}`: the person sharing agreed (the size of the source in pixels), `{t: "deny", to, why?}`: refused (`why: "unsupported"`: impossible on their system); `{t: "stop", to}`: either side ends it;
 - input is accepted only from the one who was allowed: `{t: "m", x, y}` (the cursor, 0…10000 of the source), `{t: "b", n, d}` (button 0 — left, 1 — right, 2 — middle; `d` — pressed), `{t: "w", n}` (the wheel, clicks, up is positive), `{t: "k", c, d}` (a key, USB HID code);
 - one person controls at a time; when the share stops or a participant leaves, control ends and pressed keys are released.
 
-Rules of recording (respected by clients, the server cannot check them): while someone with `no_rec` is in the call, nobody records, and a started recording stops; consent is not needed in a direct chat and for administrators and owners of a group or a space; otherwise recording starts when all participants answered `ok: true` (wait for 30 s). A screen share is recorded without asking unless the person sharing forbids recording. Participants see who records what.
+Rules of recording (respected by clients, the server cannot check them): while someone with `no_rec` is in the call, nobody records, and a started recording stops; consent is not needed in a direct chat and for administrators and owners of a group or a space; otherwise recording starts when all participants answered `ok: true` (wait for 30 s). A screen share is recorded without asking unless the person sharing forbids recording; the voice of a participant is added only after their `ok: true`. Participants see who records what.
 
 ## 7.9 Call record and a participant's microphone
 
