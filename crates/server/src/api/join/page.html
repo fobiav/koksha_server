@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0E1621">
+<title>{{name}} · Koksha</title>
+<style>
+:root {
+  --bg: #0E1621; --surface: #17212B; --raised: #242F3D; --border: #2F3B48;
+  --text: #E9EDF1; --muted: #8296AA; --accent: #5288C1; --accent-hover: #5F96D0; --link: #71B8F5;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body {
+  margin: 0; min-height: 100vh; padding: 32px 16px;
+  display: flex; align-items: center; justify-content: center;
+  background: var(--bg); color: var(--text);
+  font: 15px/1.5 "Segoe UI", Roboto, system-ui, -apple-system, sans-serif;
+}
+main {
+  width: 100%; max-width: 460px; padding: 28px;
+  background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
+}
+header { text-align: center; margin-bottom: 24px; }
+header svg { width: 76px; height: 76px; }
+h1 { margin: 14px 0 4px; font-size: 21px; line-height: 1.3; font-weight: 600; overflow-wrap: anywhere; }
+p { margin: 0; }
+.muted { color: var(--muted); font-size: 13.5px; overflow-wrap: anywhere; }
+ol { list-style: none; margin: 0; padding: 0; counter-reset: step; }
+ol > li {
+  position: relative; padding: 16px 16px 16px 54px; margin-bottom: 12px;
+  background: var(--raised); border-radius: 12px; counter-increment: step;
+}
+ol > li::before {
+  content: counter(step); position: absolute; left: 16px; top: 16px;
+  width: 24px; height: 24px; border-radius: 50%; background: var(--accent);
+  text-align: center; line-height: 24px; font-size: 13px; font-weight: 600;
+}
+h2 { margin: 0 0 4px; font-size: 15px; line-height: 24px; font-weight: 600; }
+.button {
+  display: block; width: 100%; margin-top: 12px; padding: 10px 16px; border: 0; border-radius: 8px;
+  background: var(--accent); color: #fff; font: inherit; font-weight: 600;
+  text-align: center; text-decoration: none; cursor: pointer;
+}
+.button:hover { background: var(--accent-hover); }
+.button:focus-visible, a:focus-visible, summary:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+.plain { background: transparent; border: 1px solid var(--border); font-weight: 400; }
+.plain:hover { background: var(--border); }
+a { color: var(--link); }
+details { margin-top: 10px; }
+summary { color: var(--link); cursor: pointer; font-size: 13.5px; }
+details ul { margin: 8px 0 0; padding: 0; list-style: none; font-size: 13.5px; }
+details li { padding: 3px 0; }
+dl { margin: 12px 0 0; display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; font-size: 13.5px; }
+dt { color: var(--muted); }
+dd { margin: 0; overflow-wrap: anywhere; user-select: all; }
+.help { padding: 0 4px; }
+.help p { margin-top: 8px; }
+</style>
+</head>
+<body>
+<main>
+<header>
+<svg viewBox="0 0 512 512" aria-hidden="true">
+<defs>
+<linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3a3170"/><stop offset=".55" stop-color="#1d1b3a"/><stop offset="1" stop-color="#0d0d18"/></linearGradient>
+<radialGradient id="h" cx=".3" cy=".22" r=".75"><stop offset="0" stop-color="#8b7bff" stop-opacity=".35"/><stop offset="1" stop-color="#8b7bff" stop-opacity="0"/></radialGradient>
+</defs>
+<circle cx="256" cy="256" r="256" fill="url(#g)"/><circle cx="256" cy="256" r="256" fill="url(#h)"/>
+<g fill="none" stroke="#fff" stroke-width="60" stroke-linecap="round" stroke-linejoin="round"><path d="M182 150V362"/><path d="M326 150L212 262"/><path d="M244 236L330 362"/></g>
+</svg>
+<h1 id="title" data-text="title"></h1>
+<p class="muted" id="from" hidden></p>
+<p class="muted">{{name}} · {{domain}}</p>
+</header>
+<ol>
+<li>
+<h2 data-text="download"></h2>
+<p class="muted" data-text="downloadNote"></p>
+<p class="muted" id="none" data-text="noVersion" hidden></p>
+<a class="button" id="get" href="https://github.com/fobiav/koksha/releases/latest" data-text="downloadButton"></a>
+<details id="others">
+<summary data-text="otherVersions"></summary>
+<ul>
+<li><a href="{{files}}/koksha-windows-x64-setup.exe">Windows</a></li>
+<li><a href="{{files}}/koksha-windows-x64-portable.zip">Windows, portable (.zip)</a></li>
+<li><a href="{{files}}/koksha-android-arm64-v8a.apk">Android (.apk)</a></li>
+<li><a href="{{files}}/koksha-android-armeabi-v7a.apk">Android, 32-bit (.apk)</a></li>
+<li><a href="{{files}}/koksha-linux-x64.tar.gz">Linux (.tar.gz)</a></li>
+</ul>
+</details>
+</li>
+<li>
+<h2 data-text="open"></h2>
+<p class="muted" id="open-note" data-text="openNote"></p>
+<a class="button" id="open" href="koksha://join?server={{api}}" data-text="openButton"></a>
+</li>
+</ol>
+<details class="help">
+<summary data-text="help"></summary>
+<p class="muted" data-text="helpNote"></p>
+<button class="button plain" id="copy" type="button" data-text="copy"></button>
+<dl>
+<dt data-text="server"></dt><dd>{{domain}}</dd>
+<dt id="code-name" data-text="code" hidden></dt><dd id="code" hidden></dd>
+</dl>
+</details>
+</main>
+<script id="texts" type="application/json">{{texts}}</script>
+<script>
+const $ = (id) => document.getElementById(id);
+const all = JSON.parse($("texts").textContent);
+const language = (navigator.languages || [navigator.language])
+  .map((l) => l.toLowerCase().split("-")[0]).find((l) => all[l]) || "en";
+const text = all[language];
+document.documentElement.lang = language;
+for (const el of document.querySelectorAll("[data-text]")) el.textContent = text[el.dataset.text];
+
+// What comes after "#" does not reach the server.
+const link = new URLSearchParams(location.hash.slice(1));
+const keys = ["invite", "from", "space", "code"].filter((k) => link.get(k));
+$("open").href += keys.map((k) => `&${k}=${encodeURIComponent(link.get(k))}`).join("");
+if (link.get("space")) {
+  $("title").textContent = text.titleSpace;
+  $("open-note").textContent = text.openNoteSpace;
+}
+if (link.get("from")) {
+  $("from").textContent = text.from.replace("{name}", link.get("from"));
+  $("from").hidden = false;
+}
+const code = link.get("invite") || link.get("code");
+if (code) {
+  $("code").textContent = code;
+  $("code").hidden = $("code-name").hidden = false;
+}
+
+const agent = navigator.userAgent;
+const [system, file] = /Android/.test(agent) ? ["Android", "koksha-android-arm64-v8a.apk"]
+  : /Windows/.test(agent) ? ["Windows", "koksha-windows-x64-setup.exe"]
+  : /Linux/.test(agent) ? ["Linux", "koksha-linux-x64.tar.gz"] : [];
+if (file) {
+  $("get").href = `{{files}}/${file}`;
+  $("get").textContent = text.downloadFor.replace("{system}", system);
+} else {
+  $("get").hidden = true;
+  $("none").hidden = false;
+  $("others").open = true;
+}
+
+$("copy").onclick = async () => {
+  try {
+    await navigator.clipboard.writeText(location.href);
+    $("copy").textContent = text.copied;
+  } catch {
+    prompt(text.copy, location.href);
+  }
+};
+</script>
+</body>
+</html>
