@@ -818,6 +818,17 @@ async fn presence_online_idle_offline_and_visibility() {
     let p = next_presence(&mut sergey).await;
     assert_eq!(p["activity"], "idle");
 
+    // The app is closed, the stream only receives: offline, with the time.
+    for (away, activity) in [(true, "offline"), (false, "idle")] {
+        let msg = json!({"t": "presence", "idle": true, "away": away});
+        anna.send(Message::Text(msg.to_string().into()))
+            .await
+            .expect("away");
+        let p = next_presence(&mut sergey).await;
+        assert_eq!(p["activity"], activity);
+        assert_eq!(p["last_seen"].is_i64(), away);
+    }
+
     // The status "busy" is visible to those who know the person; Oleg, a stranger, sees only
     // "offline".
     w.s.put("/api/v0/me/prefs", &w.anna, json!({"status": "busy"}))

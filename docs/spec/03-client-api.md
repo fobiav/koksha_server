@@ -188,12 +188,12 @@ The name, type and decryption key are in the encrypted message, the server sees 
 
 ## 3.7 Event stream (WebSocket)
 
-`GET /api/v0/ws` → WebSocket. The client's first message: `{"t":"auth","token":"…","since":<position>}`.
+`GET /api/v0/ws` → WebSocket. The client's first message: `{"t":"auth","token":"…","since":<position>}`; with `"away":true` it connects only to receive (see `presence`).
 
 - The server sends what was missed since `since`, then `{"t":"ready","pos":…}`, then new items as they appear. Every stored message has `pos`, its position in this user's stream (growing, but not consecutive). A wrong token closes the connection with code 4000 and a reason. A revoked session is closed within a minute.
 - The stream is kept for 30 days. On start the client rereads `GET /rooms` and `GET /contacts` anyway.
 - Server messages (`t`): `event {event}` (a room event), `room {room}` (a room appeared or changed), `room_removed {room_id}` (you are no longer in the room), `read {room_id, user, seq}`, `typing {room_id, user, on}` (no `pos`), `contacts` (reload contacts), `prefs` (reload `GET /me`), `to_device {sender, sender_device, device_id, content}` (comes to all devices of the user, others skip it), `keys_low {device_id, count}`, `call {room_id, call}` and `call_declined {room_id, call_id, user}` (calls, [07-calls.md](07-calls.md)), `presence {presence}` (no `pos`, §3.8), `profile {user}` (a person changed their profile: reload `GET /users/{address}`; comes to those who know them and to their own devices), `deleted {user, erased}` (an account is deleted, [09-migration.md](09-migration.md) §9.5), `server_notice {text}`.
-- Client messages: `typing {room_id, on}`, `ping` (answered with `pong`), `presence {idle}` (the device is inactive, "asleep"; the client sends `true` after an hour without actions and `false` when the person is back).
+- Client messages: `typing {room_id, on}`, `ping` (answered with `pong`), `presence {idle, away}` (`idle`: the device is inactive, "asleep"; the client sends `true` after an hour without actions and `false` when the person is back; `away`: the app is closed and the stream only receives, like a phone in a pocket; a server that does not know `away` reads `idle`, so both are sent).
 - Without a permanent connection (for example, in the background on Android): `GET /api/v0/sync?since=<pos>&limit=` → `{items, pos, more}`, the same in batches.
 
 ## 3.8 Status, presence and read receipts
@@ -207,7 +207,7 @@ Open fields of `prefs` (read by the server):
 | `show_online_allow` | `[address]`: who always sees it, whatever `show_online` is | `[]` |
 | `receipts` | whether others see one's read receipts | `true` |
 
-- Being online is computed by the person's server: `online`: at least one stream is open, `idle` ("asleep"): all streams sent `presence {idle: true}`, `offline`: no streams. The last seen time (`last_seen`) is stored when the last stream closes.
+- Being online is computed by the person's server: `online`: at least one stream is active, `idle` ("asleep"): all streams sent `presence {idle: true}`, `offline`: no streams except those with `away`. The last seen time (`last_seen`) is stored when the person goes offline.
 - A viewer gets `{user, activity, status?, last_seen?}`: `status` only when online, `last_seen` only when offline. For an invisible person, and for those whom the person does not show themselves to, blocked people and strangers (not a contact and no shared room), it is `{user, activity: "offline"}` without a time.
 - `POST /presence` `{users: [address]}` (up to 200) → `{presence: [...]}`: how I see them now; people of other servers are asked from their server (04 §4.3), one that does not answer within 4 s is skipped. The client asks when it connects and then listens to `presence` in the stream.
 - The stream event `presence {presence}` comes to contacts and members of shared rooms when a person comes, leaves, falls asleep, wakes up or changes visibility settings. It is not stored.

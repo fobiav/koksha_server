@@ -104,6 +104,9 @@ pub enum ClientMessage {
         token: String,
         #[serde(default)]
         since: i64,
+        /// Connected only to receive, see [`ClientMessage::Presence`].
+        #[serde(default)]
+        away: bool,
     },
     Typing {
         room_id: String,
@@ -111,8 +114,11 @@ pub enum ClientMessage {
     },
     Ping,
     /// Whether this device has been inactive for long (`idle: true` — "asleep").
+    /// `away`: the app is closed and the stream only receives, the person is not online.
     Presence {
         idle: bool,
+        #[serde(default)]
+        away: bool,
     },
 }
 

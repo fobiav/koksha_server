@@ -1156,7 +1156,10 @@ async fn presence_across_servers() {
         ask().await,
         json!([{"user": "bob@b.test", "activity": "offline"}])
     );
-    let (_conn, changed) = w.b.state.online.connect(bob_id);
+    let (_conn, changed) =
+        w.b.state
+            .online
+            .connect(bob_id, koksha_server::presence::Device::Active);
     assert!(changed);
     assert_eq!(
         ask().await,

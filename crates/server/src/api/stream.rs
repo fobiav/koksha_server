@@ -22,6 +22,7 @@ use super::{ApiResult, AppError};
 use crate::AppState;
 use crate::client_ip::ClientIp;
 use crate::policy::UserCtx;
+use crate::presence::Device;
 use crate::ratelimit;
 use crate::storage::{Storage, StorageError, StreamRow};
 
@@ -129,7 +130,10 @@ fn reason(e: AppError) -> String {
     }
 }
 
-async fn auth(socket: &mut WebSocket, state: &AppState) -> Result<(UserCtx, String, i64), String> {
+async fn auth(
+    socket: &mut WebSocket,
+    state: &AppState,
+) -> Result<(UserCtx, String, i64, bool), String> {
     let first = tokio::time::timeout(AUTH_TIMEOUT, socket.recv())
         .await
         .map_err(|_| "no auth message".to_owned())?;
@@ -137,9 +141,9 @@ async fn auth(socket: &mut WebSocket, state: &AppState) -> Result<(UserCtx, Stri
         return Err("auth message expected".into());
     };
     match serde_json::from_str::<ClientMessage>(&text) {
-        Ok(ClientMessage::Auth { token, since }) => {
+        Ok(ClientMessage::Auth { token, since, away }) => {
             let me = user_by_token(state, &token).map_err(reason)?;
-            Ok((me, token, since))
+            Ok((me, token, since, away))
         }
         _ => Err("the first message must be auth".into()),
     }
@@ -225,8 +229,10 @@ async fn on_client(
             }
             None
         }
-        ClientMessage::Presence { idle } => {
-            let changed = state.online.set_idle(me.user_id, conn, idle);
+        ClientMessage::Presence { idle, away } => {
+            let changed = state
+                .online
+                .set_device(me.user_id, conn, Device::of(idle, away));
             super::presence::activity_changed(state, me.user_id, changed);
             None
         }
@@ -235,8 +241,8 @@ async fn on_client(
 }
 
 async fn run(state: &AppState, socket: &mut WebSocket) -> Result<(), String> {
-    let (me, token, since) = auth(socket, state).await?;
-    let (conn, changed) = state.online.connect(me.user_id);
+    let (me, token, since, away) = auth(socket, state).await?;
+    let (conn, changed) = state.online.connect(me.user_id, Device::of(false, away));
     super::presence::activity_changed(state, me.user_id, changed);
     let result = serve(state, socket, &me, &token, since, conn).await;
     let changed = state.online.disconnect(me.user_id, conn);
