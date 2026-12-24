@@ -5,7 +5,7 @@
 //! contacts, blocks, roles) in one place, the same for clients and federation.
 
 use koksha_proto::contacts::InviteRight;
-use koksha_proto::discovery::RegistrationMode;
+use koksha_proto::discovery::{Offers, RegistrationMode};
 use koksha_proto::room::{Membership, Role, RoomKind, RoomMember};
 use koksha_proto::{ApiError, ErrorCode};
 use subtle::ConstantTimeEq;
@@ -126,7 +126,7 @@ impl Policy {
     }
 
     /// Whether server `domain` may be contacted (spec 04 §4.6): federation is on, the server is not
-    /// blocked and, in the "only allowed" mode, is in the list.
+    /// blocked and, in the "only allowed" mode, is in the list or trusted.
     pub fn can_federate(&self, config: &Config, domain: &str) -> Result<(), ApiError> {
         let f = &config.federation;
         let domain = domain.to_ascii_lowercase();
@@ -136,10 +136,30 @@ impl Policy {
         if domain == config.domain {
             return Err(forbidden("this is our own domain"));
         }
-        if f.deny.contains(&domain) || (!f.allow.is_empty() && !f.allow.contains(&domain)) {
+        let listed = f.allow.is_empty() || f.allow.contains(&domain) || f.trusted.contains(&domain);
+        if f.deny.contains(&domain) || !listed {
             return Err(forbidden("exchange with this server is forbidden"));
         }
         Ok(())
+    }
+
+    /// Whether the owner trusts server `domain` (spec 04 §4.8). A blocked one is never trusted.
+    pub fn trusts(&self, config: &Config, domain: &str) -> bool {
+        let f = &config.federation;
+        f.trusted.iter().any(|d| d.eq_ignore_ascii_case(domain))
+            && self.can_federate(config, domain).is_ok()
+    }
+
+    /// What this server does for server `to`; `None`: for any server.
+    pub fn offers(&self, config: &Config, to: Option<&str>) -> Offers {
+        let trusted = to.is_some_and(|d| self.trusts(config, d));
+        Offers {
+            // A home PC is switched off too often to keep other people's copies.
+            mirrors: (config.mirrors || trusted)
+                && config.federation.enabled
+                && config.relay_via.is_none(),
+            telegram: (config.telegram_share || trusted) && config.telegram_token.is_some(),
+        }
     }
 
     /// How a user may bring new people to the server. In the invite mode only with one-time

@@ -285,6 +285,7 @@ pub async fn servers(
                 down_since: s.first_fail_at,
                 mirrors: offers.mirrors,
                 telegram: offers.telegram,
+                trusted: state.policy.trusts(&state.config, &s.domain),
                 domain: s.domain,
             }
         })

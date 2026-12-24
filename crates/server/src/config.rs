@@ -29,6 +29,8 @@ pub struct FederationConfig {
     pub deny: Vec<String>,
     /// If not empty, only these domains.
     pub allow: Vec<String>,
+    /// Trusted domains (spec 04 §4.8): usually the owner's other servers.
+    pub trusted: Vec<String>,
     /// Publish the list of known servers.
     pub publish_peers: bool,
 }
@@ -193,6 +195,7 @@ impl Config {
             enabled: on_off(FEDERATION)?,
             deny: domains(FEDERATION_DENY)?,
             allow: domains(FEDERATION_ALLOW)?,
+            trusted: domains(TRUSTED)?,
             publish_peers: on_off(FEDERATION_PEERS)?,
         };
 

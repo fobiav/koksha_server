@@ -104,6 +104,9 @@ pub struct KnownServer {
     pub mirrors: bool,
     /// Fetches Telegram stickers for other servers.
     pub telegram: bool,
+    /// Listed in `KOKSHA_TRUSTED`.
+    #[serde(default)]
+    pub trusted: bool,
 }
 
 /// `GET /admin/servers`.

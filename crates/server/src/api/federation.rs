@@ -59,7 +59,10 @@ pub async fn keys(State(state): State<AppState>) -> Json<ServerKeys> {
 /// `GET /federation/v0/peers`: known servers (no signature).
 pub async fn peers(State(state): State<AppState>) -> ApiResult<Json<PeersResponse>> {
     if !state.config.federation.enabled || !state.config.federation.publish_peers {
-        return Ok(Json(PeersResponse { peers: Vec::new() }));
+        return Ok(Json(PeersResponse {
+            peers: Vec::new(),
+            offers: None,
+        }));
     }
     let rows = state.storage.fed_peers(now_ms() - PEER_FRESH_MS, 200)?;
     let peers = rows
@@ -76,7 +79,10 @@ pub async fn peers(State(state): State<AppState>) -> ApiResult<Json<PeersRespons
             })
         })
         .collect();
-    Ok(Json(PeersResponse { peers }))
+    Ok(Json(PeersResponse {
+        peers,
+        offers: None,
+    }))
 }
 
 /// `GET /federation/v0/users/{address}/profile`.

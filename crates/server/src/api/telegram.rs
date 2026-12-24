@@ -238,7 +238,7 @@ pub async fn file(
 }
 
 fn shared(state: &AppState, origin: &str) -> ApiResult<()> {
-    if !state.config.telegram_share {
+    if !state.config.telegram_share && !state.policy.trusts(&state.config, origin) {
         return Err(AppError::forbidden(
             "this server does not fetch Telegram for others",
         ));

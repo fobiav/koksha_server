@@ -216,6 +216,14 @@ pub const FEDERATION_ALLOW: Param = Param {
     kind: ParamKind::List,
     panel: true,
 };
+pub const TRUSTED: Param = Param {
+    env: "KOKSHA_TRUSTED",
+    default: "",
+    help: "Trusted servers, usually your own ones (comma-separated domains): no request limits between them, they are the first choice for backup copies and share stickers from Telegram",
+    managed: false,
+    kind: ParamKind::List,
+    panel: true,
+};
 pub const FEDERATION_PEERS: Param = Param {
     env: "KOKSHA_FEDERATION_PEERS",
     default: "on",
@@ -315,6 +323,7 @@ pub const PARAMS: &[Param] = &[
     FEDERATION,
     FEDERATION_DENY,
     FEDERATION_ALLOW,
+    TRUSTED,
     FEDERATION_PEERS,
     MIRRORS,
     RELAY,
