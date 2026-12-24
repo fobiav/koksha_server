@@ -8,7 +8,6 @@ use koksha_proto::auth::{
     NewDevice, PreloginRequest, PreloginResponse, RecoverBeginRequest, RecoverBeginResponse,
     RecoverRequest, RegisterRequest, SessionInfo, SessionsResponse, SetRecoveryRequest,
 };
-use koksha_proto::discovery::RegistrationMode;
 use koksha_proto::encoding::{b64_decode_exact, b64_encode};
 use koksha_proto::user::normalize_username;
 
@@ -190,12 +189,13 @@ pub async fn register(
             .invite_right(&state.config, by_admin, i.can_invite);
         (right, i.one_time)
     });
+    let first = !state.storage.has_users()?;
     let restored = match &req.restore {
         Some(proof) => Some(super::mirror::check_restore(&state, ip, proof).await?),
         None => {
             state
                 .policy
-                .can_register(&state.config, req.invite.as_deref(), invited)?;
+                .can_register(&state.config, req.invite.as_deref(), invited, first)?;
             None
         }
     };
@@ -233,10 +233,6 @@ pub async fn register(
         ));
     }
 
-    // Who came with the server's code or from an administrator may invite, their guests may not.
-    let with_server_code = state.config.registration == RegistrationMode::Invite
-        && inviter.is_none()
-        && restored.is_none();
     let one_time_invite = match &inviter {
         Some(i) if i.one_time && restored.is_none() => req.invite.as_deref().map(str::trim),
         _ => None,
@@ -253,7 +249,8 @@ pub async fn register(
         device_id: &req.device.device_id,
         device_name: req.device.name.trim(),
         now,
-        can_invite: with_server_code || by_admin,
+        // Guests of an administrator may invite, their own guests may not.
+        can_invite: first || by_admin,
         one_time_invite,
     })?;
     let user_id = match created {

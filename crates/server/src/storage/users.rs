@@ -425,6 +425,12 @@ impl Storage {
         Ok(n > 0)
     }
 
+    pub fn has_users(&self) -> Result<bool, StorageError> {
+        Ok(self
+            .conn()
+            .query_row("SELECT EXISTS (SELECT 1 FROM users)", [], |r| r.get(0))?)
+    }
+
     pub fn user_can_invite(&self, user_id: i64) -> Result<bool, StorageError> {
         Ok(self.conn().query_row(
             "SELECT can_invite FROM users WHERE id = ?1",

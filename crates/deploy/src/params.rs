@@ -83,7 +83,7 @@ pub const REGISTRATION: Param = Param {
 pub const INVITE_CODE: Param = Param {
     env: "KOKSHA_INVITE_CODE",
     default: "",
-    help: "Invite code for the invite mode",
+    help: "Invite code for the first account in the invite mode; the next people come with one-time invites",
     managed: true,
     kind: ParamKind::Text,
     panel: true,

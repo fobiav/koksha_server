@@ -142,25 +142,26 @@ impl Policy {
         Ok(())
     }
 
-    /// How a user may bring new people to the server. In the invite mode an administrator invites
-    /// anyone, `can_invite` (those who came from the administrator) only with one-time codes.
+    /// How a user may bring new people to the server. In the invite mode only with one-time
+    /// codes: administrators and those who came from them (`can_invite`).
     pub fn invite_right(&self, config: &Config, admin: bool, can_invite: bool) -> InviteRight {
         match config.registration {
             RegistrationMode::Open => InviteRight::Many,
             RegistrationMode::Closed => InviteRight::None,
-            RegistrationMode::Invite if admin => InviteRight::Many,
-            RegistrationMode::Invite if can_invite => InviteRight::Once,
+            RegistrationMode::Invite if admin || can_invite => InviteRight::Once,
             RegistrationMode::Invite => InviteRight::None,
         }
     }
 
     /// Whether one can register with this invite code. `invited`: it is an invite of a user with
-    /// this right, `true` for a one-time one.
+    /// this right, `true` for a one-time one. `first`: there are no accounts yet. The server's own
+    /// code is only for the first account, otherwise it could be passed on without end.
     pub fn can_register(
         &self,
         config: &Config,
         invite: Option<&str>,
         invited: Option<(InviteRight, bool)>,
+        first: bool,
     ) -> Result<(), ApiError> {
         match config.registration {
             RegistrationMode::Open => Ok(()),
@@ -179,7 +180,7 @@ impl Policy {
             RegistrationMode::Invite => {
                 let expected = config.invite_code.as_deref().unwrap_or_default().as_bytes();
                 let given = invite.unwrap_or_default().trim().as_bytes();
-                if !expected.is_empty() && bool::from(expected.ct_eq(given)) {
+                if first && !expected.is_empty() && bool::from(expected.ct_eq(given)) {
                     Ok(())
                 } else {
                     Err(ApiError::new(ErrorCode::Forbidden, "wrong invite code"))
@@ -373,23 +374,27 @@ mod tests {
     fn registration_modes() {
         let p = Policy;
         assert!(
-            p.can_register(&config(RegistrationMode::Open, None), None, None)
+            p.can_register(&config(RegistrationMode::Open, None), None, None, true)
                 .is_ok()
         );
         assert!(
             p.can_register(
                 &config(RegistrationMode::Closed, None),
                 None,
-                Some((InviteRight::Many, true))
+                Some((InviteRight::Many, true)),
+                true
             )
             .is_err()
         );
         let invite = config(RegistrationMode::Invite, Some("abc"));
-        assert!(p.can_register(&invite, Some("abc"), None).is_ok());
-        assert!(p.can_register(&invite, Some("abd"), None).is_err());
-        assert!(p.can_register(&invite, None, None).is_err());
+        assert!(p.can_register(&invite, Some("abc"), None, true).is_ok());
+        assert!(p.can_register(&invite, Some("abd"), None, true).is_err());
+        assert!(p.can_register(&invite, None, None, true).is_err());
+        // The server's code is spent by the first account.
+        assert!(p.can_register(&invite, Some("abc"), None, false).is_err());
+        assert_eq!(p.invite_right(&invite, true, false), InviteRight::Once);
         let by = |right, once| {
-            p.can_register(&invite, Some("x"), Some((right, once)))
+            p.can_register(&invite, Some("x"), Some((right, once)), false)
                 .is_ok()
         };
         assert!(by(InviteRight::Many, false) && by(InviteRight::Many, true));

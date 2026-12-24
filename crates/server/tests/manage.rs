@@ -143,24 +143,28 @@ async fn personal_invite_opens_registration() {
     first.invite = Some("shared".into());
     let anna: koksha_proto::auth::AuthResponse =
         ok(s.post("/api/v0/auth/register", None, &first).await).json();
-    let code = ok(s.get("/api/v0/account/invite", Some(&anna.token)).await)
+    let code = ok(s
+        .post("/api/v0/account/invites", Some(&anna.token), json!({}))
+        .await)
+    .json::<OneTimeInvite>()
+    .code;
+    let mut second = Account::new("boris", 2).register_request();
+    // The server's code was for the first account, the personal one only makes contacts.
+    let personal = ok(s.get("/api/v0/account/invite", Some(&anna.token)).await)
         .json::<PersonalInvite>()
         .code;
-    let mut second = Account::new("boris", 2).register_request();
-    second.invite = Some("foreign".into());
-    let r = s.post("/api/v0/auth/register", None, &second).await;
-    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    for wrong in ["foreign", "shared", &personal] {
+        second.invite = Some(wrong.into());
+        let r = s.post("/api/v0/auth/register", None, &second).await;
+        assert_eq!(r.status, StatusCode::FORBIDDEN, "{wrong}");
+    }
     second.invite = Some(code.clone());
     let boris: koksha_proto::auth::AuthResponse =
         ok(s.post("/api/v0/auth/register", None, &second).await).json();
     let c: ContactsResponse = s.get("/api/v0/contacts", Some(&boris.token)).await.json();
     assert_eq!(c.contacts[0].user, "anna@test.local");
 
-    // A new code cancels the previous one.
-    ok(
-        s.post("/api/v0/account/invite", Some(&anna.token), json!({}))
-            .await,
-    );
+    // The same code does not bring a second person.
     let mut third = Account::new("vera", 3).register_request();
     third.invite = Some(code);
     let r = s.post("/api/v0/auth/register", None, &third).await;
@@ -191,9 +195,6 @@ async fn one_time_invites_only_for_guests_of_the_admin() {
     let admin = ok(join("admin", 1, "shared").await)
         .json::<koksha_proto::auth::AuthResponse>()
         .token;
-    let anna = ok(join("anna", 2, "shared").await)
-        .json::<koksha_proto::auth::AuthResponse>()
-        .token;
     let personal = |token: String| async move {
         ok(s.get("/api/v0/account/invite", Some(&token)).await).json::<PersonalInvite>()
     };
@@ -201,7 +202,11 @@ async fn one_time_invites_only_for_guests_of_the_admin() {
         s.post("/api/v0/account/invites", Some(&token), json!({}))
             .await
     };
-    assert_eq!(personal(admin.clone()).await.right, InviteRight::Many);
+    assert_eq!(personal(admin.clone()).await.right, InviteRight::Once);
+    let code = ok(once(admin.clone()).await).json::<OneTimeInvite>().code;
+    let anna = ok(join("anna", 2, &code).await)
+        .json::<koksha_proto::auth::AuthResponse>()
+        .token;
     let p = personal(anna.clone()).await;
     assert_eq!(p.right, InviteRight::Once);
     assert_eq!(
