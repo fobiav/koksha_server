@@ -351,6 +351,8 @@ pub enum RoomOp {
     SetRole { user: String, role: Role },
     /// Give or take away the right to invite.
     InviteRight { user: String, on: bool },
+    /// Give or take away the right to create channels.
+    ChannelsRight { user: String, on: bool },
     /// Propose adding a person.
     Propose { user: String },
     /// Answer a proposal (administrators).

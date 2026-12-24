@@ -255,6 +255,13 @@ fn import_group_event(
             if let Some(on) = event.content.get("can_invite").and_then(Value::as_bool) {
                 state.storage.set_can_invite(&room.id, &user, on)?;
             }
+            if let Some(on) = event
+                .content
+                .get("can_create_channels")
+                .and_then(Value::as_bool)
+            {
+                state.storage.set_can_create_channels(&room.id, &user, on)?;
+            }
             if membership != Membership::Join && state.local_name(&user).is_some() {
                 removed = Some(user);
             }
@@ -449,6 +456,7 @@ pub async fn run_op(
             None
         }
         RoomOp::InviteRight { .. }
+        | RoomOp::ChannelsRight { .. }
         | RoomOp::Propose { .. }
         | RoomOp::AnswerProposal { .. }
         | RoomOp::Access { .. }

@@ -481,6 +481,59 @@ async fn proposals_and_invite_right() {
 }
 
 #[tokio::test]
+async fn only_those_allowed_create_channels() {
+    let w = World::new().await;
+    let id = space(&w).await;
+    let create = async |name: &str, private: bool| {
+        w.b.post(
+            "/api/v0/rooms",
+            Some(&w.bob_t),
+            json!({"kind": "channel", "parent": id, "name": name, "voice": private, "private": private}),
+        )
+        .await
+    };
+    let allowed = async || {
+        rooms(&w.b, &w.bob_t)
+            .await
+            .iter()
+            .any(|r| r.room_id == id && r.can_create_channels)
+    };
+    let right = format!("/api/v0/rooms/{id}/members/bob@b.test/channels_right");
+
+    // An ordinary member neither creates channels nor allows it to himself.
+    assert!(!allowed().await);
+    assert_eq!(create("mine", false).await.error(), ErrorCode::Forbidden);
+    let r = w.b.put(&right, &w.bob_t, json!({"on": true})).await;
+    assert_eq!(r.error(), ErrorCode::Forbidden);
+
+    // An administrator allows it: the server of the space and the copy agree.
+    ok(w.a.put(&right, &w.alice_t, json!({"on": true})).await);
+    w.deliver().await;
+    assert!(allowed().await);
+    let open: RoomSummary = ok(create("mine", false).await).json();
+    let private: RoomSummary = ok(create("den", true).await).json();
+    w.deliver().await;
+    let alice = rooms(&w.a, &w.alice_t).await;
+    for ch in [&open.room_id, &private.room_id] {
+        assert!(alice.iter().any(|r| r.room_id == *ch));
+    }
+    // Managing channels stays with administrators.
+    let r =
+        w.b.post(
+            &format!("/api/v0/rooms/{}/delete", open.room_id),
+            Some(&w.bob_t),
+            json!({"scope": "all"}),
+        )
+        .await;
+    assert_eq!(r.error(), ErrorCode::Forbidden);
+
+    ok(w.a.put(&right, &w.alice_t, json!({"on": false})).await);
+    w.deliver().await;
+    assert!(!allowed().await);
+    assert_eq!(create("more", false).await.error(), ErrorCode::Forbidden);
+}
+
+#[tokio::test]
 async fn channel_access_and_deleting() {
     let w = World::new().await;
     let id = space(&w).await;
