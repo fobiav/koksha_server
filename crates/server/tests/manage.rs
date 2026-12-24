@@ -258,29 +258,6 @@ async fn one_time_invites_only_for_guests_of_the_admin() {
 }
 
 #[tokio::test]
-async fn shared_invite_code_gives_no_right_to_invite() {
-    let s = TestServer::with(|c| {
-        c.registration = RegistrationMode::Invite;
-        c.invite_code = Some("shared".into());
-        c.shared_invite = true;
-    });
-    for (n, name) in ["anna", "boris", "vera"].into_iter().enumerate() {
-        let mut r = Account::new(name, n as u8 + 1).register_request();
-        r.invite = Some("shared".into());
-        let token = ok(s.post("/api/v0/auth/register", None, &r).await)
-            .json::<koksha_proto::auth::AuthResponse>()
-            .token;
-        let p: PersonalInvite = ok(s.get("/api/v0/account/invite", Some(&token)).await).json();
-        let expected = if n == 0 {
-            InviteRight::Once
-        } else {
-            InviteRight::None
-        };
-        assert_eq!(p.right, expected, "{name}");
-    }
-}
-
-#[tokio::test]
 async fn dm_deleted_for_self_comes_back_and_for_both_disappears() {
     let w = World::new().await;
     let dm = w.dm().await;

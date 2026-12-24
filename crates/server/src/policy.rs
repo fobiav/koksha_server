@@ -155,8 +155,7 @@ impl Policy {
 
     /// Whether one can register with this invite code. `invited`: it is an invite of a user with
     /// this right, `true` for a one-time one. `first`: there are no accounts yet. The server's own
-    /// code is only for the first account, otherwise it could be passed on without end;
-    /// `KOKSHA_SHARED_INVITE` opens it to everyone.
+    /// code is only for the first account, otherwise it could be passed on without end.
     pub fn can_register(
         &self,
         config: &Config,
@@ -181,10 +180,7 @@ impl Policy {
             RegistrationMode::Invite => {
                 let expected = config.invite_code.as_deref().unwrap_or_default().as_bytes();
                 let given = invite.unwrap_or_default().trim().as_bytes();
-                if (first || config.shared_invite)
-                    && !expected.is_empty()
-                    && bool::from(expected.ct_eq(given))
-                {
+                if first && !expected.is_empty() && bool::from(expected.ct_eq(given)) {
                     Ok(())
                 } else {
                     Err(ApiError::new(ErrorCode::Forbidden, "wrong invite code"))
@@ -394,11 +390,8 @@ mod tests {
         assert!(p.can_register(&invite, Some("abc"), None, true).is_ok());
         assert!(p.can_register(&invite, Some("abd"), None, true).is_err());
         assert!(p.can_register(&invite, None, None, true).is_err());
-        // The server's code is spent by the first account, unless it is shared.
+        // The server's code is spent by the first account.
         assert!(p.can_register(&invite, Some("abc"), None, false).is_err());
-        let mut shared = invite.clone();
-        shared.shared_invite = true;
-        assert!(p.can_register(&shared, Some("abc"), None, false).is_ok());
         assert_eq!(p.invite_right(&invite, true, false), InviteRight::Once);
         let by = |right, once| {
             p.can_register(&invite, Some("x"), Some((right, once)), false)

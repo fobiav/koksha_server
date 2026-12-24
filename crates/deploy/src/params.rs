@@ -89,15 +89,6 @@ pub const INVITE_CODE: Param = Param {
     panel: true,
 };
 
-pub const SHARED_INVITE: Param = Param {
-    env: "KOKSHA_SHARED_INVITE",
-    default: "off",
-    help: "The invite code works for anyone and any number of times, not only for the first account: on or off. Those who come with it cannot invite others",
-    managed: false,
-    kind: ParamKind::Switch,
-    panel: true,
-};
-
 pub const FILE_MAX_MB: Param = Param {
     env: "KOKSHA_FILE_MAX_MB",
     default: "100",
@@ -309,7 +300,6 @@ pub const PARAMS: &[Param] = &[
     PUBLIC_URL,
     REGISTRATION,
     INVITE_CODE,
-    SHARED_INVITE,
     FILE_MAX_MB,
     FILE_QUOTA_MB,
     DISK_RESERVE_MB,
