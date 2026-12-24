@@ -5,7 +5,7 @@
 //! to subscribers. Delivery is done by subscribers (client WebSockets). A new way of delivery is a
 //! new subscriber, handlers do not change.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use koksha_proto::{Event, StreamItem};
 use tokio::sync::broadcast;
@@ -47,12 +47,19 @@ fn is_ephemeral(event: &Event) -> bool {
 pub struct EventBus {
     tx: broadcast::Sender<Delivery>,
     storage: Storage,
+    /// Held from getting the positions to the broadcast: subscribers skip positions lower than
+    /// the last one sent, so two broadcasts must not overtake each other.
+    order: Arc<Mutex<()>>,
 }
 
 impl EventBus {
     pub fn new(storage: Storage) -> Self {
         let (tx, _) = broadcast::channel(CAPACITY);
-        Self { tx, storage }
+        Self {
+            tx,
+            storage,
+            order: Arc::default(),
+        }
     }
 
     /// Sends a message to users of this server (`user_id`).
@@ -60,6 +67,7 @@ impl EventBus {
         if users.is_empty() {
             return Ok(());
         }
+        let _order = self.order.lock().unwrap_or_else(|e| e.into_inner());
         let recipients = if is_ephemeral(&event) {
             users.iter().map(|&id| (id, None)).collect()
         } else {
@@ -104,5 +112,35 @@ mod tests {
         let item = d.item_for(7).expect("for 7");
         assert_eq!(item.pos, None);
         assert!(d.item_for(8).is_none());
+    }
+
+    #[test]
+    fn simultaneous_broadcasts_keep_the_order_of_positions() {
+        const EACH: usize = 100;
+        let bus = EventBus::new(Storage::in_memory().expect("storage"));
+        let user = 7;
+        // The person is not registered here.
+        let off = bus
+            .storage
+            .conn()
+            .execute_batch("PRAGMA foreign_keys = OFF");
+        off.expect("pragma");
+        let mut rx = bus.subscribe();
+        std::thread::scope(|s| {
+            for _ in 0..8 {
+                s.spawn(|| {
+                    for _ in 0..EACH {
+                        bus.send(&[user], Event::Prefs).expect("send");
+                    }
+                });
+            }
+        });
+        let mut last = 0;
+        for _ in 0..8 * EACH {
+            let item = rx.try_recv().expect("recv").item_for(user).expect("mine");
+            let pos = item.pos.expect("stored");
+            assert!(pos > last, "{pos} after {last}");
+            last = pos;
+        }
     }
 }
