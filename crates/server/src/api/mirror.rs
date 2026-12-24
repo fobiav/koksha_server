@@ -169,7 +169,7 @@ pub async fn put_mirror(
     Path(username): Path<String>,
     req: Signed<Mirror>,
 ) -> ApiResult<StatusCode> {
-    if !state.config.mirrors {
+    if !state.config.mirrors && !state.policy.trusts(&state.config, &req.origin) {
         return Err(AppError::forbidden(
             "this server does not keep account copies",
         ));

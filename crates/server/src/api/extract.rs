@@ -82,18 +82,21 @@ impl<T: DeserializeOwned> FromRequest<AppState> for Signed<T> {
             .federation
             .verify_incoming(&parts.method, path_and_query, &parts.headers, &bytes)
             .await?;
-        state
-            .limits
-            .hit(&format!("fed:{origin}"), ratelimit::FEDERATION)
-            .map_err(AppError::RateLimited)?;
-        state
-            .limits
-            .spend(
-                &format!("fed-bytes:{origin}"),
-                bytes.len(),
-                ratelimit::FEDERATION_BYTES,
-            )
-            .map_err(AppError::RateLimited)?;
+        // Servers of one owner exchange as much as they need (spec 04 §4.8).
+        if !state.policy.trusts(&state.config, &origin) {
+            state
+                .limits
+                .hit(&format!("fed:{origin}"), ratelimit::FEDERATION)
+                .map_err(AppError::RateLimited)?;
+            state
+                .limits
+                .spend(
+                    &format!("fed-bytes:{origin}"),
+                    bytes.len(),
+                    ratelimit::FEDERATION_BYTES,
+                )
+                .map_err(AppError::RateLimited)?;
+        }
         let json: &[u8] = if bytes.is_empty() { b"null" } else { &bytes };
         let body = serde_json::from_slice(json)
             .map_err(|e| AppError::bad_request(format!("body: {e}")))?;

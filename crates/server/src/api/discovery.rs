@@ -2,7 +2,7 @@
 
 use axum::Json;
 use axum::extract::State;
-use koksha_proto::discovery::{Offers, WellKnown};
+use koksha_proto::discovery::WellKnown;
 use koksha_proto::{PROTOCOL_VERSION, SOFTWARE_NAME};
 
 use crate::AppState;
@@ -16,13 +16,7 @@ pub async fn well_known(State(state): State<AppState>) -> Json<WellKnown> {
         version: env!("CARGO_PKG_VERSION").to_owned(),
         protocol: PROTOCOL_VERSION,
         registration: state.config.registration,
-        offers: Offers {
-            // A home PC is switched off too often to keep other people's copies.
-            mirrors: state.config.mirrors
-                && state.config.federation.enabled
-                && state.config.relay_via.is_none(),
-            telegram: state.config.telegram_share && state.config.telegram_token.is_some(),
-        },
+        offers: state.policy.offers(&state.config, None),
     })
 }
 

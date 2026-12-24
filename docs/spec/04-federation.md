@@ -58,7 +58,7 @@ The recipient:
 
 | Request | What it returns |
 | --- | --- |
-| `GET /hello` | A signed greeting: both servers now know each other; the answer is the same as of `/peers` |
+| `GET /hello` | A signed greeting: both servers now know each other; the answer is the same as of `/peers`, with `offers` (§4.8) |
 | `GET /users/{address}/profile` | Signed profile (1.5) |
 | `GET /users/search?q=&requester=` | Users who allowed search by name (`requester` is who searches; those who blocked them are not found) |
 | `POST /keys/query` | Device keys of own users (as in 3.6) |
@@ -130,3 +130,13 @@ Direct chats:
 - A server accepts a room event only from the owner of the room (groups) or from the sender's server (direct chats), and only if `sender` belongs to the source server.
 - Requests of one server and of one address are limited, and so is the number of servers seen for the first time ([06-conventions.md](06-conventions.md) §6.6).
 - An administrator can block a server or switch to the "only allowed" mode.
+
+## 4.8 Trusted servers
+
+The owner of several servers lists the others in `KOKSHA_TRUSTED` on each of them (domains, comma-separated; also in the panel). Trust is not mutual by itself and gives nothing to the users of the other server; conversations stay encrypted. For a trusted server:
+
+- the limits on requests and bytes of one server do not apply (the limits for one address do);
+- the "only allowed" mode lets it through; a block (`KOKSHA_FEDERATION_DENY`) is stronger than trust;
+- it is greeted every hour even if it has been silent for months;
+- it is the first choice when backup servers are given out (09 §9.3.1);
+- account copies are kept and Telegram packs are fetched for it even if this is off for the rest. The answer to `GET /hello` has `offers`: what the server does for the one that greeted it.

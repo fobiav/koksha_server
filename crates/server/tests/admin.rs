@@ -235,3 +235,49 @@ async fn telegram_through_another_server() {
     assert_eq!(r.status, StatusCode::BAD_REQUEST);
     assert!(c.state.peers.with_telegram().is_empty());
 }
+
+#[tokio::test]
+async fn trusted_servers_come_first() {
+    let net = Net::default();
+    // `b` keeps no copies for others but trusts `a`; `c` offers them to everyone.
+    let a = TestServer::federated(&net, A, |c| {
+        c.federation.trusted = seeds(&[B, "typo.test"]);
+        c.federation.allow = seeds(&[C]);
+        c.seeds = seeds(&[C]);
+    });
+    let b = TestServer::federated(&net, B, |c| {
+        c.federation.trusted = seeds(&[A]);
+        c.mirrors = false;
+    });
+    let c = TestServer::federated(&net, C, |_| {});
+    let alice = Account::new("alice", 1).on(A).register(&a).await;
+    api::refresh_peers(&a.state).await;
+
+    let known: KnownServers = a.get("/api/v0/admin/servers", Some(&alice)).await.json();
+    let row = |d: &str| known.servers.iter().find(|s| s.domain == d).expect("known");
+    assert!(row(B).trusted && row(B).mirrors, "it keeps copies for us");
+    assert!(row("typo.test").last_ok_at.is_none(), "never answered");
+    assert!(!row(C).trusted && row(C).mirrors);
+    let me: MeResponse = a.get("/api/v0/me", Some(&alice)).await.json();
+    assert_eq!(me.backup_server.expect("assigned").server, B);
+    let mirror = |s: &TestServer| s.state.storage.mirror("alice@a.test").expect("ok");
+    assert!(mirror(&b).is_some() && mirror(&c).is_none());
+
+    // The rate limit is for the others.
+    for _ in 0..=koksha_server::ratelimit::FEDERATION.limit {
+        let greeting: Result<serde_json::Value, _> = a
+            .state
+            .federation
+            .call(
+                B,
+                axum::http::Method::GET,
+                "/federation/v0/hello",
+                None::<&()>,
+            )
+            .await;
+        greeting.expect("no limit");
+    }
+    let config = &b.state.config;
+    assert!(b.state.policy.trusts(config, "A.test"));
+    assert!(!b.state.policy.trusts(config, C));
+}

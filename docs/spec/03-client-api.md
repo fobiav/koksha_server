@@ -294,7 +294,7 @@ Only for administrators of the server (`admin: true` in `GET /me`), `forbidden` 
 | `PUT /admin/settings` | `{values: {key: value or null}}`: new values, `null` returns the one from the installation. All values are checked first; a wrong one is a `bad_request` and nothing changes. The server then restarts to apply them, connections drop for a second or two |
 | `GET /admin/users` | `{users: [{username, display_name, created_at, last_seen?, files, admin, disabled, can_invite}]}` |
 | `PUT /admin/users/{name}` | `{admin?, disabled?, can_invite?}`: appoint an administrator, close or open signing in (closing ends all sessions), allow or forbid one-time invites |
-| `GET /admin/servers` | `{servers: [{domain, registration?, last_ok_at?, down_since?, mirrors, telegram}], mirrors_here, backed_up}`: known servers, how many foreign accounts keep a copy here and how many own users have a backup server |
-| `POST /admin/servers` | `{domain}`: get to know a server by its domain |
+| `GET /admin/servers` | `{servers: [{domain, registration?, last_ok_at?, down_since?, mirrors, telegram, trusted}], mirrors_here, backed_up}`: known servers, how many foreign accounts keep a copy here and how many own users have a backup server |
+| `POST /admin/servers` | `{domain}`: get to know a server by its domain. Trust is a setting, `KOKSHA_TRUSTED` (04 §4.8) |
 
 Settings tied to the installation (domain, addresses, calls) are not listed: they are changed by installing again (08).

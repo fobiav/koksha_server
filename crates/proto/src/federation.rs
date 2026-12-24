@@ -11,7 +11,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::call::{CallState, LivekitGrant};
-use crate::discovery::RegistrationMode;
+use crate::discovery::{Offers, RegistrationMode};
 use crate::encoding::{b64_decode_exact, b64_encode};
 use crate::error::ApiError;
 use crate::room::{PatchRoomRequest, Role, RoomEvent, RoomState};
@@ -115,6 +115,10 @@ pub struct Peer {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PeersResponse {
     pub peers: Vec<Peer>,
+    /// In the answer to a greeting: what the server does for the one that greeted it. A trusted
+    /// server gets more than `.well-known` promises to everyone (spec 04 §4.8).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offers: Option<Offers>,
 }
 
 /// Messages from one sender to devices of the receiving server's users.

@@ -271,7 +271,7 @@ pub async fn servers(
 ) -> ApiResult<Json<KnownServers>> {
     need_admin(&state, &me)?;
     let (mirrors_here, _, backed_up) = state.storage.mirror_totals()?;
-    let servers = state
+    let mut servers: Vec<_> = state
         .storage
         .fed_peers(0, 500)?
         .into_iter()
@@ -285,10 +285,25 @@ pub async fn servers(
                 down_since: s.first_fail_at,
                 mirrors: offers.mirrors,
                 telegram: offers.telegram,
+                trusted: state.policy.trusts(&state.config, &s.domain),
                 domain: s.domain,
             }
         })
         .collect();
+    // A trusted one that has never answered: the owner should see it, a typo included.
+    for d in &state.config.federation.trusted {
+        if *d != state.config.domain && !servers.iter().any(|s| s.domain == *d) {
+            servers.push(KnownServer {
+                domain: d.clone(),
+                registration: None,
+                last_ok_at: None,
+                down_since: None,
+                mirrors: false,
+                telegram: false,
+                trusted: state.policy.trusts(&state.config, d),
+            });
+        }
+    }
     Ok(Json(KnownServers {
         servers,
         mirrors_here,

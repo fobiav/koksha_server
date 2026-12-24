@@ -79,9 +79,14 @@ impl Peers {
 }
 
 /// `GET /federation/v0/hello`: a signed greeting. Both servers now know each other;
-/// the answer is the list of servers this one knows.
-pub async fn hello(state: State<AppState>, _req: Signed<()>) -> ApiResult<Json<PeersResponse>> {
-    federation::peers(state).await
+/// the answer is the list of servers this one knows and what it does for the other one.
+pub async fn hello(state: State<AppState>, req: Signed<()>) -> ApiResult<Json<PeersResponse>> {
+    let offers = state.policy.offers(&state.config, Some(&req.origin));
+    let Json(known) = federation::peers(state).await?;
+    Ok(Json(PeersResponse {
+        offers: Some(offers),
+        ..known
+    }))
 }
 
 /// Greets one server. `Ok` — the servers it knows.
@@ -90,10 +95,10 @@ pub async fn greet(state: &AppState, domain: &str) -> Result<Vec<String>, FedErr
         .federation
         .call(domain, Method::GET, &format!("{PREFIX}/hello"), None::<&()>)
         .await;
-    let known = match answer {
-        Ok(r) => r.peers.into_iter().map(|p| p.domain).collect(),
+    let (known, offers) = match answer {
+        Ok(r) => (r.peers.into_iter().map(|p| p.domain).collect(), r.offers),
         // It is alive but too old to know the greeting.
-        Err(FedError::Remote(_)) => Vec::new(),
+        Err(FedError::Remote(_)) => (Vec::new(), None),
         Err(e) => {
             state.peers.remove(domain);
             if let Err(e) = state.storage.fed_down(domain, now_ms()) {
@@ -102,9 +107,11 @@ pub async fn greet(state: &AppState, domain: &str) -> Result<Vec<String>, FedErr
             return Err(e);
         }
     };
-    state
-        .peers
-        .put(domain, state.federation.offers(domain).await);
+    let offers = match offers {
+        Some(o) => o,
+        None => state.federation.offers(domain).await,
+    };
+    state.peers.put(domain, offers);
     Ok(known)
 }
 
@@ -124,6 +131,7 @@ pub async fn refresh(state: &AppState) {
     }
     let known = || -> Result<BTreeSet<String>, crate::storage::StorageError> {
         let mut all: BTreeSet<String> = state.config.seeds.iter().cloned().collect();
+        all.extend(state.config.federation.trusted.iter().cloned());
         all.extend(state.storage.backup_servers()?);
         all.extend(state.federation.relay_domain());
         all.extend(
@@ -177,15 +185,20 @@ async fn networks(domain: &str) -> BTreeSet<[u8; 4]> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Candidate {
     domain: String,
+    /// The owner trusts it.
+    trusted: bool,
     /// The same hosting as ours, or our own relay: both would go down together.
     near: bool,
     /// For how long it has been answering without failures, ms.
     steady: i64,
 }
 
-/// The best candidates: far ones if there are any, and among them those that have
+/// The best candidates: trusted ones if there are any, then far ones, and among them those that have
 /// been steady for at least half as long as the steadiest.
 fn best(mut all: Vec<Candidate>) -> Vec<String> {
+    if all.iter().any(|c| c.trusted) {
+        all.retain(|c| c.trusted);
+    }
     if all.iter().any(|c| !c.near) {
         all.retain(|c| !c.near);
     }
@@ -213,6 +226,7 @@ async fn candidates(state: &AppState) -> Vec<Candidate> {
         };
         let near = relay.as_deref() == Some(&domain) || !own.is_disjoint(&networks(&domain).await);
         out.push(Candidate {
+            trusted: state.policy.trusts(&state.config, &domain),
             domain,
             near,
             steady,
@@ -268,6 +282,7 @@ mod tests {
     fn c(domain: &str, near: bool, steady: i64) -> Candidate {
         Candidate {
             domain: domain.into(),
+            trusted: false,
             near,
             steady,
         }
@@ -283,6 +298,11 @@ mod tests {
         ];
         assert_eq!(best(all), ["old", "older"]);
         assert_eq!(best(vec![c("near", true, 5)]), ["near"]);
+        let own = Candidate {
+            trusted: true,
+            ..c("own", true, 1)
+        };
+        assert_eq!(best(vec![own, c("stranger", false, 1000)]), ["own"]);
         assert!(pick(&best(Vec::new())).is_none());
     }
 }
