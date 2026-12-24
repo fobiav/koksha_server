@@ -75,6 +75,13 @@ The key is given out by the "keeper", the device of the call with the smallest `
 
 A client accepts `call_key` only from a device that is in this call now. Devices without the call key do not hear or see the others. The server does not know the keys.
 
+A key can be lost on the way, so participants compare keys over the data channel (7.8):
+
+- **`key`**: "I have no key", one byte without encryption, repeated every 2 seconds until the key comes;
+- **`key_check`**: `{"index": 0}` encrypted with the sender's current key, half a second after someone joins or leaves and after a change of the key, and every 5 seconds. Whoever cannot decrypt it, or sees another index, has another key.
+
+In both cases only the keeper among those connected answers: it sends its current key to that device again with `call_key`. LiveKit's own encryption of the data channel must be off, otherwise a device without the key could not send `key`.
+
 The call key is not sent over Megolm: the room session is known to all members of the room, while the key must be known only to those in the call.
 
 ## 7.7 Federation
