@@ -447,6 +447,26 @@ async fn proposals_and_invite_right() {
         )
         .await);
     w.deliver().await;
+    assert!(rooms(&w.b, &vera).await.is_empty(), "only invited");
+    // Even Alice cannot add a person without their consent.
+    let r =
+        w.a.put(&member("members/vera@b.test"), &w.alice_t, json!({}))
+            .await;
+    assert_eq!(r.error(), ErrorCode::Forbidden);
+    let code = ok(w
+        .a
+        .get(&format!("/api/v0/spaces/{id}/invite"), Some(&w.alice_t))
+        .await)
+    .json::<SpaceInvite>()
+    .code;
+    ok(w.b
+        .post(
+            "/api/v0/spaces/join",
+            Some(&vera),
+            json!({"space": id, "code": code}),
+        )
+        .await);
+    w.deliver().await;
     assert_eq!(
         rooms(&w.b, &vera).await.len(),
         3,

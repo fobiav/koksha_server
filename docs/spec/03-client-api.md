@@ -219,7 +219,7 @@ A space (like a Discord server) is a room of kind `space`: it has only members a
 
 | Request | What it does |
 | --- | --- |
-| `POST /rooms` `{kind: "space", name, members?}` | A new space; the channels "general" (text) and "Voice" are created at once |
+| `POST /rooms` `{kind: "space", name}` | A new space; the channels "general" (text) and "Voice" are created at once |
 | `POST /rooms` `{kind: "channel", parent, name, voice?, private?, members?}` | A new channel (administrators and above, and members with the right to create channels). An open one gets all members of the space, a private one the creator, administrators and `members` (members of the space) |
 | `PATCH /rooms/{channel}` | `{name?, position?}`: rename or move a channel (administrators and above), members get a `channel` event |
 | `GET /spaces/{space}/invite` | `{space, code}`: the invite code (administrators and above; created on the first request) |
@@ -230,10 +230,10 @@ A space (like a Discord server) is a room of kind `space`: it has only members a
 - Whoever joins a space becomes a member of all its open channels (an administrator, of private ones too); whoever leaves or is removed leaves all channels.
 - Roles are set in the `space` and copied to all channels; a role cannot be changed in a channel.
 - One cannot leave or be removed from an open channel separately, only from the space. An administrator adds a member of the space to a private channel with `PUT /rooms/{channel}/members/{address}`.
-- There is no writing or calling in a `space`; only an administrator invites directly to a `space` and channels.
-- Invite link: `https://<owner's server>/join#space=<room_id>&code=<code>` (the `/join` page opens the app).
+- There is no writing or calling in a `space`; nobody is added to a `space` directly (`forbidden`): a person joins by the invite code themselves. The server of the invited person refuses such an addition from another server too, unless the person asked to join.
+- Invite link: `https://<owner's server>/join#space=<room_id>&code=<code>&name=<name of the space>` (the `/join` page opens the app; `name` is only for showing). To invite a person, the client sends them the link in a direct chat; a message with such a link is shown as a card with "Join" and "Decline".
 
-**Rights and proposals.** A member can be given the right to invite without being an administrator (`can_invite` in `member` and in the room state): they see the invite code and add people, but a new code is issued only by administrators. Other members propose: administrators see the counter `proposals` in `GET /rooms`, the list, and answer. An accepted person is added on behalf of the proposer (`can_chat` is checked for them).
+**Rights and proposals.** A member can be given the right to invite without being an administrator (`can_invite` in `member` and in the room state): they see the invite code and invite people, but a new code is issued only by administrators. Other members propose: administrators see the counter `proposals` in `GET /rooms`, the list, and answer. An accepted person gets an invite from the administrator's client, or, if the administrator cannot write to them, through the proposer.
 
 The right to create channels is separate too: `can_create_channels` in `member`, in the room state and in `GET /rooms`. By default only administrators and the owner have it. A member with this right creates text and voice channels, open and private; renaming, moving, access and deletion stay with administrators. Both rights end when the person leaves the space.
 

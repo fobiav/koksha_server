@@ -366,6 +366,8 @@ pub fn accept_invite(
         &invitee,
     )?;
     let inviter = req.inviter.to_ascii_lowercase();
+    // Consent of the person, whatever the owning server says.
+    let consent_only = req.state.kind == RoomKind::Space;
     let inviter_party = match state
         .local_name(&inviter)
         .map(|n| state.storage.user_by_name(n))
@@ -381,6 +383,9 @@ pub fn accept_invite(
         .move_from(&inviter)?
         .is_some_and(|r| r.to == invitee);
     if !moved_here && !by_space {
+        if consent_only {
+            return Err(AppError::forbidden("the person did not ask to join"));
+        }
         state.policy.can_chat(
             &state.storage,
             &inviter_party,
@@ -440,7 +445,7 @@ pub async fn run_op(
     let event_id = match &req.op {
         RoomOp::Send { kind, content } => Some(op_send(state, &who, room_id, kind, content, None)?),
         RoomOp::Invite { user } => {
-            op_invite_local_party(state, &who, &who, room_id, user).await?;
+            op_invite_local_party(state, &who, room_id, user).await?;
             None
         }
         RoomOp::Remove { user } => {

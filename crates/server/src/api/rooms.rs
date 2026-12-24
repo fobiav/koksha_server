@@ -557,22 +557,26 @@ pub async fn invite(
             )
             .await?;
         }
-        None => op_invite_local_party(&state, &me.party(), &me.party(), &room_id, &address).await?,
+        None => op_invite_local_party(&state, &me.party(), &room_id, &address).await?,
     }
     Ok(StatusCode::NO_CONTENT)
 }
 
 /// Adds a member (at the group's owner). A user of another server is first accepted by their
-/// server. The right to add is that of `who`; it may be another member, `by`, who knows the person
-/// (`can_chat`): the administrator accepts their proposal.
+/// server.
 pub(super) async fn op_invite_local_party(
     state: &AppState,
-    by: &Party<'_>,
     who: &Party<'_>,
     room_id: &str,
     address: &str,
 ) -> ApiResult<()> {
     let (room, _) = room_for_addr(state, who.address, room_id, RoomAction::Invite)?;
+    // Nobody becomes a member of a space without their own consent: they join by the invite code.
+    if room.kind == RoomKind::Space {
+        return Err(AppError::forbidden(
+            "a space is joined only by its invite code",
+        ));
+    }
     let address = address.trim().to_ascii_lowercase();
     if let Some(info) = &room.channel {
         if !info.private {
@@ -600,17 +604,13 @@ pub(super) async fn op_invite_local_party(
     if state.local_name(&address).is_none() {
         state
             .policy
-            .can_chat(&state.storage, by, &Party::remote(&address), None)?;
-        rooms_remote::invite_remote(state, by.address, room_id, &address).await?;
-        if room.kind == RoomKind::Space {
-            super::spaces::joined_space(state, room_id, &address, who.address).await;
-        }
-        return Ok(());
+            .can_chat(&state.storage, who, &Party::remote(&address), None)?;
+        return rooms_remote::invite_remote(state, who.address, room_id, &address).await;
     }
     let (user, address) = local_user(state, &address)?;
     state
         .policy
-        .can_chat(&state.storage, by, &Party::local(user.id, &address), None)?;
+        .can_chat(&state.storage, who, &Party::local(user.id, &address), None)?;
     state
         .storage
         .set_member(room_id, &address, Role::Member, Membership::Join, now_ms())?;
@@ -620,11 +620,7 @@ pub(super) async fn op_invite_local_party(
         who.address,
         &json!({"user": address, "membership": "join", "by": who.address}),
     )?;
-    notify_room(state, room_id, std::slice::from_ref(&address))?;
-    if room.kind == RoomKind::Space {
-        super::spaces::joined_space(state, room_id, &address, who.address).await;
-    }
-    Ok(())
+    notify_room(state, room_id, std::slice::from_ref(&address))
 }
 
 /// `DELETE /api/v0/rooms/{room_id}/members/{address}`: remove or (own address) leave. A leaving
