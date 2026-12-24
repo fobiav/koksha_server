@@ -22,7 +22,7 @@ An HTTP status + the body `{"code": "<code>", "message": "<text for logs>"}`.
 | `rate_limited` | 429 | Too often; the `Retry-After` header |
 | `internal` | 500 | Server error |
 | `unavailable` | 502 | Another server that is needed is unavailable (federation); can be retried later |
-| `gone` | 410 | The account has moved; the field `moved` has the signed move record ([09-migration.md](09-migration.md) §9.4) |
+| `gone` | 410 | The account has moved; the field `moved` has the signed move record ([09-migration.md](09-migration.md) §9.4). Without `moved` the account is deleted (§9.5) |
 
 New codes are added to `koksha-proto`; a client that does not know a code acts as for `internal`. The client shows its own localized text by `code`; `message` is in English and is meant for logs.
 

@@ -18,6 +18,7 @@ mod calls;
 mod contacts;
 mod directory;
 pub use directory::{DirectoryCache, rebuild as rebuild_directory};
+mod deletion;
 mod discovery;
 mod error;
 pub mod extract;
@@ -83,6 +84,7 @@ pub fn router(state: AppState) -> Router {
         .route("/account/backup_server", put(mirror::set_backup_server))
         .route("/auth/restore/prelogin", post(mirror::restore_prelogin))
         .route("/auth/restore/begin", post(mirror::restore_begin))
+        .route("/account/delete", post(deletion::delete))
         .route("/account/moved_from", put(migration::moved_from))
         .route("/account/moved", put(migration::moved))
         .route("/account/announce_move", post(migration::announce))

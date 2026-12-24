@@ -25,7 +25,7 @@ pub enum ErrorCode {
     Internal,
     /// Another server that is needed is unavailable or answered with an error (federation).
     Unavailable,
-    /// The account has moved (spec 09 §9.4); the move record is in `moved`.
+    /// The account has moved (spec 09 §9.4; the move record is in `moved`) or is deleted (§9.5).
     Gone,
 }
 

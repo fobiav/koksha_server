@@ -346,6 +346,11 @@ pub async fn access(
 
 // --- deletion --------------------------------------------------------------------
 
+/// Deletes the room only on this server.
+pub(super) fn delete_here(state: &AppState, room_id: &str, by: &str) -> ApiResult<()> {
+    delete_everywhere(state, room_id, by, false)
+}
+
 /// Deletes the room here and tells the members and their servers.
 fn delete_everywhere(state: &AppState, room_id: &str, by: &str, tell: bool) -> ApiResult<()> {
     if tell {

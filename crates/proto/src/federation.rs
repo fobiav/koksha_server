@@ -191,6 +191,12 @@ pub enum FedEvent {
     },
     /// The room is deleted completely: a group by its owner, a direct chat by either side.
     RoomDeleted { room_id: String, by: String },
+    /// An account of the sending server is deleted (spec 09 §9.5); `erase`: with all its messages.
+    Deleted {
+        user: String,
+        #[serde(default)]
+        erase: bool,
+    },
     /// A person has moved (spec 09 §9.4).
     Moved {
         record: crate::migration::MoveRecord,

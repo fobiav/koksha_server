@@ -5,6 +5,7 @@
 //! migrations in [`migrations`].
 
 mod contacts;
+mod deletion;
 mod federation;
 mod files;
 mod keys;
