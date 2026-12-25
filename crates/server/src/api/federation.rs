@@ -311,8 +311,9 @@ pub async fn room_call(
     Path((room_id, action)): Path<(String, String)>,
     req: Signed<FedCallRequest>,
 ) -> ApiResult<Json<FedCallResponse>> {
-    let action = CallAction::parse(&action)
-        .ok_or_else(|| AppError::bad_request("action: join, leave, ping, decline or mute"))?;
+    let action = CallAction::parse(&action).ok_or_else(|| {
+        AppError::bad_request("action: join, leave, ping, decline, mute or stream")
+    })?;
     from_origin(&req.body.actor, &req.origin)?;
     let device = &req.body.device_id;
     if !koksha_proto::auth::is_device_id(device) {
@@ -331,8 +332,11 @@ pub async fn room_call(
         device,
         &room_id,
         action,
-        req.body.call_id.as_deref(),
-        req.body.mute.as_ref(),
+        &calls::CallArgs {
+            call_id: req.body.call_id,
+            mute: req.body.mute,
+            stream: req.body.stream,
+        },
     )?))
 }
 

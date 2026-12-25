@@ -53,6 +53,8 @@ pub struct Config {
     pub disk_reserve_bytes: u64,
     /// STUN servers `host:port` for P2P file transfer (spec 03 §3.11).
     pub stun: Vec<String>,
+    /// How much streams of calls may take of the channel, kbit/s; `None`: no limit.
+    pub call_kbps: Option<u32>,
     /// Names of server administrators; empty — the first registered user.
     pub admins: Vec<String>,
     /// Telegram bot for importing stickers.
@@ -177,6 +179,13 @@ impl Config {
             })
         };
 
+        let call_mbit: u32 = get(CALL_MBIT)
+            .trim()
+            .parse()
+            .ok()
+            .filter(|n| *n <= 1_000_000)
+            .ok_or_else(|| bad(CALL_MBIT, "a number from 0 to 1000000 expected"))?;
+
         let on_off = |p: Param| match get(p).trim() {
             "on" | "1" | "true" | "yes" => Ok(true),
             "off" | "0" | "false" | "no" => Ok(false),
@@ -285,6 +294,7 @@ impl Config {
             file_quota_bytes: file_quota_mb * 1024 * 1024,
             disk_reserve_bytes: disk_reserve_mb * 1024 * 1024,
             stun,
+            call_kbps: (call_mbit > 0).then_some(call_mbit * 1000),
             admins,
             telegram_token,
             livekit,

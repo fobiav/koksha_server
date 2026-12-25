@@ -37,6 +37,7 @@ A participant of a call is a device: a person may join from two devices. Clients
 | `POST /rooms/{room_id}/call/leave` | Leave. The last one to leave ends the call |
 | `POST /rooms/{room_id}/call/decline` | `{call_id}`: do not answer. The others get `call_declined` |
 | `POST /rooms/{room_id}/call/ping` | The device is still in the call. Sent every 30 s |
+| `POST /rooms/{room_id}/call/stream` | How much of the server's channel the stream of this device takes and may take (7.10) |
 
 The right to all of this is the same as to send messages to the room (`RoomAction::Call` in the server's policy). A device that has not sent `ping` for more than 90 s is removed from the call by the server (the app crashed, the network is gone).
 
@@ -87,7 +88,7 @@ The call key is not sent over Megolm: the room session is known to all members o
 ## 7.7 Federation
 
 - **The call's server** is the server in `room_id`: the owner of a group, the creator's server for a direct chat. Only it keeps the call state and issues tokens of its LiveKit. Participants from other servers connect to that LiveKit.
-- A client always asks its own server (requests 7.3). If the call's server is another one, the home server checks its half of the rights (room membership, blocks) and passes the action at once: `POST /federation/v0/rooms/{room_id}/call/{join|leave|ping|decline|mute}` with the body `{actor, device_id, call_id?}` (`call_id` for `decline`). The answer is `{call, livekit?}`; `livekit` only for `join`. The call's server checks the rights by the same policy.
+- A client always asks its own server (requests 7.3). If the call's server is another one, the home server checks its half of the rights (room membership, blocks) and passes the action at once: `POST /federation/v0/rooms/{room_id}/call/{join|leave|ping|decline|mute|stream}` with the body `{actor, device_id, call_id?}` (`call_id` for `decline`). The answer is `{call, livekit?}`; `livekit` only for `join`. The call's server checks the rights by the same policy.
 - The call's server sends the new call state to the members' servers in the federation event `{"t":"call", room_id, call}` (through the queue, 04 §4.2), a refusal in `{"t":"call_declined", room_id, call_id, user}`. The recipient accepts them only from the call's server and only for a room it has a copy of, remembers the state (for `GET /call`) and shows it to its members with the events of 7.5.
 - If the call's server is unavailable, the error is `unavailable`. Whether calls are on is decided by the call's server (its `KOKSHA_LIVEKIT_*`), not the participant's home server.
 - The call key (7.6) goes between servers as an ordinary `to_device`.
@@ -116,7 +117,16 @@ Participants exchange messages over the LiveKit data channel (`publishData`, rel
 
 **`flow`: the speed of a stream.** The connection of the one sharing sees only the way to LiveKit; the way from LiveKit to a viewer is known to the viewer alone:
 - `{t: "tight", to: address|device, kbps}`: for a second now the stream of `to` does not get through to the sender (packets are lost for good or wait on the way), only `kbps` kbit/s come. Sent every second while it lasts, without guaranteed delivery. The one sharing sends less for a while, but not less than a fifth of the chosen speed, and then grows back by itself;
-- `{t: "state", why}`: the one sharing tells everyone why their stream is worse than chosen: `sharer` (their own network), `computer` (it does not keep up), `viewer` (one of the viewers has a slow network), `null` (everything is well). Repeated every 5 seconds while it lasts. An unknown reason counts as `null`.
+- `{t: "state", why}`: the one sharing tells everyone why their stream is worse than chosen: `sharer` (their own network), `computer` (it does not keep up), `viewer` (one of the viewers has a slow network), `server` (the channel of the call server is shared with other streams, 7.10), `null` (everything is well). Repeated every 5 seconds while it lasts. An unknown reason counts as `null`.
+
+**`direct`: a stream past LiveKit.** The one sharing may send the picture and the sound of the stream straight to each viewer over a separate WebRTC connection. Voices, cameras and data stay on LiveKit, and the stream is published there too: whoever fails to connect directly watches it from there, and LiveKit does not take a picture that nobody asks it for.
+- `{t: "way", on}`: the one sharing tells everyone whether their stream can be watched directly; sent when the stream starts or the choice changes, and to whoever says `{t: "hello"}` (a newcomer);
+- `{t: "ask", s}` to the one sharing: a viewer wants the stream directly; `s` is a random id of this connection, and all the messages below carry it. The one sharing answers `{t: "offer", s, sdp}`, the viewer `{t: "answer", s, sdp}`, and both send `{t: "ice", s, c, m, i}` (a candidate, `sdpMid`, `sdpMLineIndex`);
+- `{t: "show", s, on}`: the viewer does not see the picture now (the window is hidden) or sees it again; without it only the sound is sent;
+- `{t: "bye", s}`: either side has closed the connection;
+- a viewer that is not connected in 3 seconds, or loses the connection, subscribes in LiveKit and may try again later.
+
+The media is encrypted between the two devices (DTLS-SRTP). The fingerprints go in `sdp`, which only those with the call key can read or make, so neither server can get in between. STUN servers are the ones from `/api/info`; there is no TURN. The participants of a direct connection learn each other's IP address, so a client asks before that in rooms with people who may not know each other.
 
 Rules of recording (respected by clients, the server cannot check them): while someone with `no_rec` is in the call, nobody records, and a started recording stops; consent is not needed in a direct chat and for administrators and owners of a group or a space; otherwise recording starts when all participants answered `ok: true` (wait for 30 s). A screen share is recorded without asking unless the person sharing forbids recording; the voice of a participant is added only after their `ok: true`. Participants see who records what.
 
@@ -125,3 +135,13 @@ Rules of recording (respected by clients, the server cannot check them): while s
 When the last participant leaves a call in a direct chat or a group, the call's server adds the event `call.log` `{call_id, by, started_at, duration, users}` to the room: `by` is who called, `duration` is how long two or more people talked (ms), `users` is who was there. `duration: 0` and only the caller in `users` is a missed call: it counts as unread for the others. A client cannot send such an event.
 
 `POST /rooms/{room_id}/call/mute` `{user, on}`: an administrator of a group or a space mutes a participant with a lower role (between servers it is the action `mute` with the same body in the field `mute`). The mark is `muted: true` in the call state and lasts until the end of the call, even if the person joins again. A client with `muted` sends no sound, and the others MUST NOT play its sound.
+
+## 7.10 The channel of the call server
+
+Every viewer of a stream takes as much of the channel of the call server as the stream itself: ten viewers of 8 Mbit/s take 80 Mbit/s. When the channel is full, voices break up too, so streams share it in advance. The size of the channel is `KOKSHA_CALL_MBIT` (100 by default, 0: no limit).
+
+`POST /rooms/{room_id}/call/stream` `{kbps}`: the stream of this device would take so much at the chosen quality, that is its speed times the number of viewers who get it from LiveKit (not directly, 7.8). The answer is `{kbps}`: how much it may take; without `kbps` there is no limit. The device sends the picture no faster than this divided by the number of such viewers.
+
+- It is sent when the number changes and is repeated every 10 seconds, as other streams come and go; `{kbps: 0}` when there is nobody to send to. A stream not repeated for 35 seconds or whose device left the call is not counted.
+- 85% of the channel goes to streams, the rest is for voices, cameras, files and messages. Streams of all calls of the server are counted together. A stream that needs less than an equal part gets everything it needs, the others share the rest equally.
+- Between servers it is the action `stream` with the same body in the field `stream`, and the answer comes in the field `stream`. A server that does not know the request sets no limit.

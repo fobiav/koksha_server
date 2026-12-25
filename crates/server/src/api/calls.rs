@@ -12,6 +12,7 @@ use axum::http::{Method, StatusCode};
 use koksha_proto::Event;
 use koksha_proto::call::{
     CallResponse, CallState, DeclineCallRequest, JoinCallResponse, LivekitGrant, MuteCallRequest,
+    StreamLoad,
 };
 use koksha_proto::federation::{CallAction, FedCallRequest, FedCallResponse, FedEvent, PREFIX};
 use koksha_proto::room::{CallLog, RoomKind, event_type};
@@ -48,7 +49,9 @@ pub fn call_host(state: &AppState, room_id: &str) -> Option<String> {
 fn needed(action: CallAction) -> RoomAction {
     match action {
         CallAction::Join | CallAction::Decline => RoomAction::Call,
-        CallAction::Leave | CallAction::Ping | CallAction::Mute => RoomAction::View,
+        CallAction::Leave | CallAction::Ping | CallAction::Mute | CallAction::Stream => {
+            RoomAction::View
+        }
     }
 }
 
@@ -109,6 +112,17 @@ fn write_log(state: &AppState, room_id: &str, log: &CallLog) -> ApiResult<()> {
     Ok(())
 }
 
+/// What an action needs besides the room and the device.
+#[derive(Debug, Clone, Default)]
+pub(super) struct CallArgs {
+    /// For `decline`: which call is declined.
+    pub call_id: Option<String>,
+    /// For `mute`: whom, and whether to mute.
+    pub mute: Option<MuteCallRequest>,
+    /// For `stream`: how much of the channel it would take.
+    pub stream: Option<StreamLoad>,
+}
+
 /// Performs a call action here (we are the call's server). `user` may be from another server:
 /// rights are checked by the same policy.
 pub(super) fn run_call(
@@ -117,8 +131,7 @@ pub(super) fn run_call(
     device_id: &str,
     room_id: &str,
     action: CallAction,
-    call_id: Option<&str>,
-    mute: Option<&MuteCallRequest>,
+    args: &CallArgs,
 ) -> ApiResult<FedCallResponse> {
     let (room, my) = room_for_addr(state, user, room_id, needed(action))?;
     match action {
@@ -145,6 +158,7 @@ pub(super) fn run_call(
                     room,
                     token,
                 }),
+                stream: None,
             })
         }
         CallAction::Leave => {
@@ -154,6 +168,7 @@ pub(super) fn run_call(
             Ok(FedCallResponse {
                 call: state.calls.get(room_id),
                 livekit: None,
+                stream: None,
             })
         }
         CallAction::Ping => {
@@ -163,11 +178,32 @@ pub(super) fn run_call(
             Ok(FedCallResponse {
                 call: state.calls.get(room_id),
                 livekit: None,
+                stream: None,
+            })
+        }
+        CallAction::Stream => {
+            let wants = args.stream.and_then(|s| s.kbps).unwrap_or(0);
+            // Without a limit there is nothing to count.
+            let kbps = match state.config.call_kbps {
+                Some(channel) => Some(
+                    state
+                        .calls
+                        .stream(room_id, user, device_id, wants, channel, now_ms())
+                        .ok_or_else(|| AppError::not_found("the device is not in the call"))?,
+                ),
+                None => None,
+            };
+            Ok(FedCallResponse {
+                call: state.calls.get(room_id),
+                livekit: None,
+                stream: Some(StreamLoad { kbps }),
             })
         }
         CallAction::Mute => {
-            let req =
-                mute.ok_or_else(|| AppError::bad_request("mute: whom, and whether to mute"))?;
+            let req = args
+                .mute
+                .as_ref()
+                .ok_or_else(|| AppError::bad_request("mute: whom, and whether to mute"))?;
             let target = state.storage.member(room_id, &req.user)?;
             state
                 .policy
@@ -180,13 +216,14 @@ pub(super) fn run_call(
             Ok(FedCallResponse {
                 call: Some(call),
                 livekit: None,
+                stream: None,
             })
         }
         CallAction::Decline => {
             let call = state
                 .calls
                 .get(room_id)
-                .filter(|c| Some(c.call_id.as_str()) == call_id)
+                .filter(|c| Some(&c.call_id) == args.call_id.as_ref())
                 .ok_or_else(|| AppError::not_found("the call has already ended"))?;
             let users = state.local_ids(&state.storage.joined_members(room_id)?)?;
             state.events.send(
@@ -209,6 +246,7 @@ pub(super) fn run_call(
             Ok(FedCallResponse {
                 call: Some(call),
                 livekit: None,
+                stream: None,
             })
         }
     }
@@ -220,19 +258,10 @@ async fn act(
     me: &UserCtx,
     room_id: &str,
     action: CallAction,
-    call_id: Option<String>,
-    mute: Option<MuteCallRequest>,
+    args: CallArgs,
 ) -> ApiResult<FedCallResponse> {
     let Some(host) = call_host(state, room_id) else {
-        return run_call(
-            state,
-            &me.address,
-            &me.device_id,
-            room_id,
-            action,
-            call_id.as_deref(),
-            mute.as_ref(),
-        );
+        return run_call(state, &me.address, &me.device_id, room_id, action, &args);
     };
     // Our half of the rights (blocks, membership) is checked here, the other half by the call's
     // server.
@@ -246,8 +275,9 @@ async fn act(
             Some(&FedCallRequest {
                 actor: me.address.clone(),
                 device_id: me.device_id.clone(),
-                call_id,
-                mute,
+                call_id: args.call_id,
+                mute: args.mute,
+                stream: args.stream,
             }),
         )
         .await?;
@@ -332,7 +362,7 @@ pub async fn join(
     CurrentUser(me): CurrentUser,
     Path(room_id): Path<String>,
 ) -> ApiResult<Json<JoinCallResponse>> {
-    let res = act(&state, &me, &room_id, CallAction::Join, None, None).await?;
+    let res = act(&state, &me, &room_id, CallAction::Join, CallArgs::default()).await?;
     match (res.call, res.livekit) {
         (Some(call), Some(livekit)) => Ok(Json(JoinCallResponse { call, livekit })),
         _ => Err(AppError::Api(koksha_proto::ApiError::new(
@@ -347,7 +377,14 @@ pub async fn leave(
     CurrentUser(me): CurrentUser,
     Path(room_id): Path<String>,
 ) -> ApiResult<Json<CallResponse>> {
-    let res = act(&state, &me, &room_id, CallAction::Leave, None, None).await?;
+    let res = act(
+        &state,
+        &me,
+        &room_id,
+        CallAction::Leave,
+        CallArgs::default(),
+    )
+    .await?;
     Ok(Json(CallResponse { call: res.call }))
 }
 
@@ -362,8 +399,10 @@ pub async fn decline(
         &me,
         &room_id,
         CallAction::Decline,
-        Some(req.call_id),
-        None,
+        CallArgs {
+            call_id: Some(req.call_id),
+            ..CallArgs::default()
+        },
     )
     .await?;
     Ok(StatusCode::NO_CONTENT)
@@ -374,7 +413,7 @@ pub async fn ping(
     CurrentUser(me): CurrentUser,
     Path(room_id): Path<String>,
 ) -> ApiResult<StatusCode> {
-    act(&state, &me, &room_id, CallAction::Ping, None, None).await?;
+    act(&state, &me, &room_id, CallAction::Ping, CallArgs::default()).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -385,8 +424,34 @@ pub async fn mute(
     Path(room_id): Path<String>,
     ApiJson(req): ApiJson<MuteCallRequest>,
 ) -> ApiResult<StatusCode> {
-    act(&state, &me, &room_id, CallAction::Mute, None, Some(req)).await?;
+    act(
+        &state,
+        &me,
+        &room_id,
+        CallAction::Mute,
+        CallArgs {
+            mute: Some(req),
+            ..CallArgs::default()
+        },
+    )
+    .await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// `POST /api/v0/rooms/{room_id}/call/stream`: how much of the server's channel a stream takes
+/// (spec 07 §7.10).
+pub async fn stream(
+    State(state): State<AppState>,
+    CurrentUser(me): CurrentUser,
+    Path(room_id): Path<String>,
+    ApiJson(req): ApiJson<StreamLoad>,
+) -> ApiResult<Json<StreamLoad>> {
+    let args = CallArgs {
+        stream: Some(req),
+        ..CallArgs::default()
+    };
+    let res = act(&state, &me, &room_id, CallAction::Stream, args).await?;
+    Ok(Json(res.stream.unwrap_or_default()))
 }
 
 /// Scheduled task: remove devices that have not sent `ping` for long.

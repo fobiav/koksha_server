@@ -182,6 +182,7 @@ pub fn router(state: AppState) -> Router {
         .route("/rooms/{room_id}/call/decline", post(calls::decline))
         .route("/rooms/{room_id}/call/ping", post(calls::ping))
         .route("/rooms/{room_id}/call/mute", post(calls::mute))
+        .route("/rooms/{room_id}/call/stream", post(calls::stream))
         .route("/rooms/{room_id}/send/{txn_id}", put(timeline::send))
         .route(
             "/rooms/{room_id}/schedule/{txn_id}",

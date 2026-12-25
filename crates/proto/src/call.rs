@@ -61,6 +61,16 @@ pub struct MuteCallRequest {
     pub on: bool,
 }
 
+/// Body and answer of `POST /rooms/{room_id}/call/stream` (spec 07 §7.10).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StreamLoad {
+    /// In the request: how much the call's server would send to the viewers of the stream of this
+    /// device at the chosen quality, kbit/s; 0: nothing any more. In the answer: how much it may
+    /// send; absent: no limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kbps: Option<u32>,
+}
+
 /// Content of a to-device message (Olm) with the call key (spec 07 §7.6).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CallKeyContent {
@@ -74,6 +84,11 @@ pub struct CallKeyContent {
 
 /// Type of the to-device message with the call key.
 pub const CALL_KEY_TYPE: &str = "call_key";
+
+/// How often a device repeats `stream` while its stream goes through the call's server, s.
+pub const CALL_STREAM_SECS: u64 = 10;
+/// How long without a repetition until a stream is not counted any more, s.
+pub const CALL_STREAM_TIMEOUT_SECS: u64 = 35;
 
 /// How often a device in a call sends `ping`, s.
 pub const CALL_PING_SECS: u64 = 30;
