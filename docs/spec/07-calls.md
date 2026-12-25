@@ -26,7 +26,7 @@ Calls work if the server has `KOKSHA_LIVEKIT_URL` (the external LiveKit address,
 }
 ```
 
-A participant of a call is a device: a person may join from two devices. A call starts when the first device joins and ends when the last one leaves.
+A participant of a call is a device: a person may join from two devices. Clients keep an account in one voice channel or call at a time: the other devices show it with a button to join, and a device that sees its own account join elsewhere leaves by itself. A call starts when the first device joins and ends when the last one leaves.
 
 ## 7.3 Requests
 

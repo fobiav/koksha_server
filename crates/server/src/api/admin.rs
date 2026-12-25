@@ -47,7 +47,7 @@ fn admins(state: &AppState) -> ApiResult<Vec<String>> {
     Ok(all)
 }
 
-fn need_admin(state: &AppState, me: &UserCtx) -> ApiResult<()> {
+pub(super) fn need_admin(state: &AppState, me: &UserCtx) -> ApiResult<()> {
     if !is_admin(state, &me.username)? {
         return Err(AppError::forbidden("only the server admin can do this"));
     }

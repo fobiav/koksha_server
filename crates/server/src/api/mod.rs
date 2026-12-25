@@ -21,6 +21,8 @@ pub use directory::{DirectoryCache, rebuild as rebuild_directory};
 mod deletion;
 mod discovery;
 mod error;
+mod extensions;
+pub use extensions::refresh as refresh_extensions;
 pub mod extract;
 mod federation;
 mod files;
@@ -66,6 +68,9 @@ const ACCOUNT_BACKUP_BODY_LIMIT: usize =
 
 /// Body of an account mirror (spec 09 §9.3).
 const MIRROR_BODY_LIMIT: usize = koksha_proto::migration::MIRROR_MAX_BYTES + 64 * 1024;
+
+/// Body of a published extension: the file inside JSON, where some characters take two places.
+const EXTENSION_BODY_LIMIT: usize = 2 * koksha_proto::extension::EXTENSION_SOURCE_MAX + 64 * 1024;
 
 /// All routes of the server.
 pub fn router(state: AppState) -> Router {
@@ -199,6 +204,20 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/files/{id}", delete(files::delete))
         .route("/files/{domain}/{id}", get(files::download))
+        .route("/extensions", get(extensions::list))
+        .route(
+            "/extensions/{owner}/{name}",
+            get(extensions::get)
+                .put(extensions::publish)
+                .delete(extensions::delete)
+                .layer(DefaultBodyLimit::max(EXTENSION_BODY_LIMIT)),
+        )
+        .route("/extensions/{owner}/{name}/source", get(extensions::source))
+        .route("/extensions/{owner}/{name}/team", put(extensions::set_team))
+        .route(
+            "/extensions/{owner}/{name}/withdraw",
+            post(extensions::withdraw),
+        )
         .route("/keys/device", put(keys::put_device))
         .route("/keys/one-time", post(keys::upload_one_time))
         .route("/keys/query", post(keys::query))
@@ -226,6 +245,12 @@ pub fn router(state: AppState) -> Router {
         .route("/telegram/stickers/{name}", get(telegram::fed_sticker_set))
         .route("/telegram/files/{file_id}", get(telegram::fed_file))
         .route("/directory", get(directory::directory))
+        .route("/extensions", get(extensions::fed_list))
+        .route("/extensions/{owner}/{name}", put(extensions::fed_publish))
+        .route(
+            "/extensions/{owner}/{name}/source",
+            get(extensions::fed_source),
+        )
         .route("/users/search", get(federation::search))
         .route("/users/{address}/profile", get(federation::profile))
         .route("/keys/query", post(federation::keys_query))

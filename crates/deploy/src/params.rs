@@ -192,6 +192,15 @@ pub const TELEGRAM_SHARE: Param = Param {
     panel: true,
 };
 
+pub const EXTENSIONS: Param = Param {
+    env: "KOKSHA_EXTENSIONS",
+    default: "on",
+    help: "A catalogue where users publish extensions of the app for everyone: on or off",
+    managed: false,
+    kind: ParamKind::Switch,
+    panel: true,
+};
+
 pub const FEDERATION: Param = Param {
     env: "KOKSHA_FEDERATION",
     default: "on",
@@ -319,6 +328,7 @@ pub const PARAMS: &[Param] = &[
     TELEGRAM_TOKEN,
     TELEGRAM_PROXY,
     TELEGRAM_SHARE,
+    EXTENSIONS,
     SEEDS,
     FEDERATION,
     FEDERATION_DENY,

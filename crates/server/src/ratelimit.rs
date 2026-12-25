@@ -81,6 +81,12 @@ pub const SEND: Limit = Limit {
     window: Duration::from_secs(10),
 };
 
+/// Versions of extensions published by one user.
+pub const PUBLISH_EXTENSION: Limit = Limit {
+    limit: 30,
+    window: Duration::from_secs(3600),
+};
+
 /// Files uploaded by one user.
 pub const UPLOAD: Limit = Limit {
     limit: 120,

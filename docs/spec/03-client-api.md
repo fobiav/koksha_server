@@ -127,6 +127,7 @@ The server does not see the content; the fields below are an agreement between c
 - `quote`: only with `reply_to`: the quoted part of that message (up to 1024 characters). The client shows it instead of the beginning of the message.
 - `forwarded`: `{from, ts}` for a forwarded message: `from` is the address of the original author (empty if hidden), `ts` is the time of the original (ms). `body`, `format` and `attachments` are forwarded as they are (the file key is already inside the encrypted content; the recipient downloads a file of another server through their own).
 - `attachments`: `[{uri, name, mime, size, key, sha256}]`.
+- `ext`: the name of the extension that has sent this message in the person's name (3.13). Shown as "via …"; such messages are not given to extensions.
 - `spoiler: true`: attachments under a spoiler: pictures and videos are blurred until clicked.
 
 A client MUST skip unknown fields.
@@ -302,3 +303,33 @@ Only for administrators of the server (`admin: true` in `GET /me`), `forbidden` 
 | `POST /admin/servers` | `{domain}`: get to know a server by its domain. Trust is a setting, `KOKSHA_TRUSTED` (04 §4.8) |
 
 Settings tied to the installation (domain, addresses, calls) are not listed: they are changed by installing again (08).
+
+## 3.13 Extensions
+
+Users publish extensions of the client: JavaScript files that change its look and behaviour. What an extension may do is decided by the client and the person who installs it; the server only keeps files. The catalogue works if `extensions: true` in `/api/info` (`KOKSHA_EXTENSIONS`, on by default).
+
+An extension is named by its owner and `name` (2–40 characters `a-z`, `0-9`, `-`; the `id` of the header). It is described by two signed objects (06 §6.1):
+
+- **The record** of a version: `{type: "extension", owner, name, version, sha256, size, at, signer, identity_key, signature}`. `sha256` (hex) and `size` are of the file, up to 1 MB. `signer` is who has published this version, and `identity_key` is their key.
+- **The team**: `{type: "extension_team", owner, name, helpers: [{user, identity_key}], at, signature}`, up to 20 helpers. It is signed by the owner; a list with a greater `at` replaces the previous one.
+
+A record is good if its signature matches `identity_key` and the signer is either the owner with the owner's own key or a helper from the team signed with the owner's key. **The server checks this when publishing, and the client MUST check it when installing and updating**, with the key from the owner's profile at the first installation and with the remembered one later. So neither a server nor a dismissed helper can replace the code. The client also:
+
+- checks `sha256` and `size` of the file, and that `id` and `version` of its header are those of the record;
+- does not accept a version not newer than the installed one, or a team older than the one it has seen;
+- installs an update only when the person asks, and asks again about rights if they have changed;
+- turns off an extension that has become `withdrawn`.
+
+`CatalogueEntry` is `{record, team?, card, withdrawn?}`. `card` is `name`, `description`, `icon`, `permissions` and `hosts` of the header, only to be shown in the list: rights are taken from the file itself.
+
+| Request | What it does |
+| --- | --- |
+| `GET /extensions` | `{extensions: [CatalogueEntry]}`: published on this server and on the servers it knows, newest first, up to 1000 |
+| `GET /extensions/{owner}/{name}` | `CatalogueEntry`: whether there is a new version or it was withdrawn. `not_found`: the owner has deleted it, the installed one keeps working |
+| `GET /extensions/{owner}/{name}/source` | `{entry, source}` |
+| `PUT /extensions/{owner}/{name}` | `{record, source}` → `CatalogueEntry`. `signer` is the user themselves. The first version is published by the owner, up to 50 extensions a person; each next one has a greater version. A helper whose owner lives on another server sends it to their own server, which passes it on |
+| `PUT /extensions/{owner}/{name}/team` | `{team}` → `CatalogueEntry`. Only the owner |
+| `DELETE /extensions/{owner}/{name}` | Take it out of the catalogue. Only the owner |
+| `POST /extensions/{owner}/{name}/withdraw` | Only an administrator of the server: takes a harmful one away for good, also one from another server (then only here). The file is erased and cannot be published again |
+
+Servers with `offers.extensions` (02) exchange catalogues every half an hour (04 §4.3).

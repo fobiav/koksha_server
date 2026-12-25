@@ -78,6 +78,7 @@ pub async fn delete(
         }
     }
     // Last: until then the other devices of the person can still hear about it.
+    state.storage.delete_extensions_of(&me.address)?;
     state.storage.delete_user(me.user_id)?;
     tracing::info!(user = %me.address, "account deleted");
     Ok(StatusCode::NO_CONTENT)

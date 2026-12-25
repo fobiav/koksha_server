@@ -21,6 +21,9 @@ pub struct Offers {
     /// Fetches Telegram sticker packs (spec 03 §3.4.3).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub telegram: bool,
+    /// Shares its catalogue of extensions (spec 03 §3.13).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub extensions: bool,
 }
 
 /// Response of `GET /.well-known/koksha`.

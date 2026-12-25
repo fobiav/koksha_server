@@ -27,6 +27,19 @@ pub fn sha256_b64(data: &[u8]) -> String {
     b64_encode(&Sha256::digest(data))
 }
 
+pub fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write;
+    bytes.iter().fold(String::new(), |mut s, b| {
+        let _ = write!(s, "{b:02x}");
+        s
+    })
+}
+
+/// SHA-256 in hex, the same as `id` of files.
+pub fn sha256_hex(data: &[u8]) -> String {
+    hex(&Sha256::digest(data))
+}
+
 /// HMAC-SHA256, the first `N` bytes.
 pub fn hmac_prefix<const N: usize>(key: &[u8], data: &[u8]) -> [u8; N] {
     let mut mac =

@@ -66,6 +66,8 @@ The recipient:
 | `POST /keys/claim` | One-time keys: the body is as in 3.6 plus `requester` (an address of the sending server); those who blocked them give no keys |
 | `GET /files/{id}` | A file uploaded to this server (`id` cannot be guessed, so the signature is enough) |
 | `GET /telegram/stickers/{name}`, `GET /telegram/files/{file_id}` | Telegram sticker packs for servers that cannot fetch them (as in 03 §3.4.3), if this server offers it (`KOKSHA_TELEGRAM_SHARE`). The request does not tell which user asks |
+| `GET /extensions` | Extensions published on this server, also withdrawn ones (03 §3.13). The recipient keeps only those whose owner lives on this server |
+| `GET /extensions/{owner}/{name}/source`, `PUT /extensions/{owner}/{name}` | The file of an extension; a new version from a helper who lives on the sending server |
 | `PUT /mirror/{username}`, `DELETE /mirror/{username}` | Account copy on a backup server (09 §9.3) |
 | `POST /rooms/{room_id}/call/{action}` | An action with a call (07 §7.7) |
 
