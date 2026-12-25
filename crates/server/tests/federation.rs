@@ -982,6 +982,16 @@ async fn call_across_servers() {
         )
         .await;
     assert_eq!(r.status, StatusCode::NO_CONTENT, "{:?}", r.body);
+    // The stream of bob goes through the channel of a.
+    let r =
+        w.b.post(
+            &format!("/api/v0/rooms/{room}/call/stream"),
+            Some(&w.bob),
+            json!({ "kbps": 200_000 }),
+        )
+        .await;
+    let load: koksha_proto::call::StreamLoad = r.json();
+    assert_eq!(load.kbps, Some(85_000));
     pump(&w).await;
     assert_eq!(
         calls_in(&sync_events(&w.b, &w.bob).await),

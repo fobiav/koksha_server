@@ -8,7 +8,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use koksha_proto::call::{CallMember, CallState};
+use koksha_proto::call::{CALL_STREAM_TIMEOUT_SECS, CallMember, CallState};
 use koksha_proto::encoding::b64_encode;
 use koksha_proto::room::CallLog;
 use serde::{Deserialize, Serialize};
@@ -90,6 +90,37 @@ impl CallChange {
     }
 }
 
+/// What part of the channel streams may take: the rest is left for voices, cameras, files and
+/// messages.
+const STREAMS_PART: f64 = 0.85;
+
+/// Room, user and device.
+type DeviceInRoom = (String, String, String);
+
+/// The stream of a device that goes through our LiveKit.
+struct Stream {
+    /// How much it needs for all its viewers, kbit/s.
+    wants: u32,
+    /// When the device last said so, ms.
+    at: i64,
+}
+
+/// Divides `channel` fairly: whoever needs less than an equal part gets everything they need, and
+/// the others share what is left.
+fn fair_part(channel: f64, wants: &[u32], mine: u32) -> u32 {
+    let mut all = wants.to_vec();
+    all.sort_unstable();
+    let mut left = channel;
+    for (i, w) in all.iter().enumerate() {
+        let part = left / (all.len() - i) as f64;
+        if f64::from(*w) > part {
+            return f64::from(mine).min(part) as u32;
+        }
+        left -= f64::from(*w);
+    }
+    mine
+}
+
 /// The copy in the database.
 #[derive(Default, Serialize, Deserialize)]
 struct Saved {
@@ -102,6 +133,8 @@ pub struct Calls {
     inner: Arc<Mutex<HashMap<String, Entry>>>,
     /// Calls run by another server (the one in `room_id`): the last state it sent. Only for `get`.
     mirrors: Arc<Mutex<HashMap<String, CallState>>>,
+    /// Streams by room, user and device. Not saved: devices repeat them every few seconds.
+    streams: Arc<Mutex<HashMap<DeviceInRoom, Stream>>>,
     /// Copies are written one by one, so an older one never replaces a newer one.
     saving: Arc<Mutex<()>>,
 }
@@ -121,6 +154,7 @@ impl Calls {
         Ok(Self {
             inner: Arc::new(Mutex::new(calls)),
             mirrors: Arc::new(Mutex::new(saved.mirrors)),
+            streams: Arc::default(),
             saving: Arc::default(),
         })
     }
@@ -287,6 +321,46 @@ impl Calls {
         }
     }
 
+    /// A device tells how much its stream would take of our channel of `channel_kbps`; returns how
+    /// much it may take. `None`: the device is not in the call.
+    pub fn stream(
+        &self,
+        room_id: &str,
+        user: &str,
+        device_id: &str,
+        wants: u32,
+        channel_kbps: u32,
+        now: i64,
+    ) -> Option<u32> {
+        let present = |room: &str, user: &str, device: &str| {
+            self.lock().get(room).is_some_and(|e| {
+                e.state
+                    .members
+                    .iter()
+                    .any(|m| m.user == user && m.device_id == device)
+            })
+        };
+        if !present(room_id, user, device_id) {
+            return None;
+        }
+        let key = (room_id.to_owned(), user.to_owned(), device_id.to_owned());
+        let timeout = i64::try_from(CALL_STREAM_TIMEOUT_SECS * 1000).unwrap_or(i64::MAX);
+        let mut streams = self.streams.lock().unwrap_or_else(|e| e.into_inner());
+        if wants == 0 {
+            streams.remove(&key);
+        } else {
+            streams.insert(key, Stream { wants, at: now });
+        }
+        streams
+            .retain(|(room, user, device), s| now - s.at < timeout && present(room, user, device));
+        let all: Vec<u32> = streams.values().map(|s| s.wants).collect();
+        Some(fair_part(
+            f64::from(channel_kbps) * STREAMS_PART,
+            &all,
+            wants,
+        ))
+    }
+
     /// Removes devices without a `ping` since `before`; returns what changed.
     pub fn expire(&self, before: i64, now: i64) -> Vec<CallChange> {
         let mut calls = self.lock();
@@ -399,6 +473,29 @@ mod tests {
                 .get("!r"),
             None
         );
+    }
+
+    #[test]
+    fn streams_share_the_channel() {
+        let calls = Calls::default();
+        for (room, user) in [("!r", "a@x"), ("!r", "b@x"), ("!s", "c@x")] {
+            calls.join(room, user, "D", 0);
+        }
+        let ask = |room, user, wants, now| calls.stream(room, user, "D", wants, 100_000, now);
+        assert_eq!(ask("!r", "nobody@x", 8_000, 0), None);
+        // One stream to five viewers fits, with a second one to ten the channel is full.
+        assert_eq!(ask("!r", "a@x", 40_000, 0), Some(40_000));
+        assert_eq!(ask("!s", "c@x", 80_000, 1_000), Some(45_000));
+        assert_eq!(ask("!r", "a@x", 40_000, 2_000), Some(40_000));
+        assert_eq!(ask("!r", "b@x", 80_000, 3_000), Some(28_333));
+        assert_eq!(ask("!r", "a@x", 40_000, 3_000), Some(28_333));
+        // Stopped, left the call or went silent: the place is free again.
+        assert_eq!(ask("!r", "b@x", 0, 4_000), Some(0));
+        assert_eq!(ask("!s", "c@x", 80_000, 5_000), Some(45_000));
+        calls.leave("!r", "a@x", "D", 6_000);
+        assert_eq!(ask("!s", "c@x", 80_000, 7_000), Some(80_000));
+        assert_eq!(ask("!r", "b@x", 80_000, 8_000), Some(42_500));
+        assert_eq!(ask("!r", "b@x", 80_000, 60_000), Some(80_000));
     }
 
     #[test]

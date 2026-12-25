@@ -4,12 +4,12 @@ mod common;
 
 use axum::http::StatusCode;
 use common::{Account, TestServer};
-use koksha_proto::call::{CallResponse, JoinCallResponse};
+use koksha_proto::call::{CallResponse, JoinCallResponse, StreamLoad};
 use koksha_proto::contacts::NewContactRequest;
 use koksha_proto::event::SyncResponse;
 use koksha_proto::room::{CreateRoomRequest, RoomKind, RoomSummary};
 use koksha_proto::{ErrorCode, Event};
-use koksha_server::config::LivekitConfig;
+use koksha_server::config::{Config, LivekitConfig};
 use serde_json::json;
 
 const ANNA: &str = "anna@test.local";
@@ -24,14 +24,22 @@ struct World {
 
 impl World {
     async fn new(calls: bool) -> Self {
-        let s = TestServer::with(|c| {
-            if calls {
-                c.livekit = Some(LivekitConfig {
-                    url: "wss://lk.test".into(),
-                    key: "key".into(),
-                    secret: "secret".into(),
-                });
+        Self::with(|c| {
+            if !calls {
+                c.livekit = None;
             }
+        })
+        .await
+    }
+
+    async fn with(change: impl FnOnce(&mut Config)) -> Self {
+        let s = TestServer::with(|c| {
+            c.livekit = Some(LivekitConfig {
+                url: "wss://lk.test".into(),
+                key: "key".into(),
+                secret: "secret".into(),
+            });
+            change(c);
         });
         let anna = Account::new("anna", 1).register(&s).await;
         let boris = Account::new("boris", 2).register(&s).await;
@@ -146,6 +154,37 @@ async fn join_ring_decline_and_leave() {
         events.last(),
         Some(Event::Call { call: None, .. })
     ));
+}
+
+#[tokio::test]
+async fn streams_are_told_how_much_they_may_take() {
+    let w = World::new(true).await;
+    let ask = async |token: &str, kbps: u32| {
+        w.s.post(&w.path("/stream"), Some(token), json!({ "kbps": kbps }))
+            .await
+    };
+    assert_eq!(ask(&w.anna, 8_000).await.status, StatusCode::NOT_FOUND);
+    for token in [&w.anna, &w.boris] {
+        w.s.post(&w.path("/join"), Some(token), json!({})).await;
+    }
+    let one: StreamLoad = ask(&w.anna, 80_000).await.json();
+    assert_eq!(one.kbps, Some(80_000));
+    let two: StreamLoad = ask(&w.boris, 80_000).await.json();
+    assert_eq!(two.kbps, Some(42_500));
+
+    let free = World::with(|c| c.call_kbps = None).await;
+    free.s
+        .post(&free.path("/join"), Some(&free.anna), json!({}))
+        .await;
+    let r = free
+        .s
+        .post(
+            &free.path("/stream"),
+            Some(&free.anna),
+            json!({ "kbps": 900_000 }),
+        )
+        .await;
+    assert_eq!(r.json::<StreamLoad>().kbps, None, "no limit");
 }
 
 #[tokio::test]

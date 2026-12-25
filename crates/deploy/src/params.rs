@@ -150,6 +150,15 @@ pub const LIVEKIT_SECRET: Param = Param {
     panel: false,
 };
 
+pub const CALL_MBIT: Param = Param {
+    env: "KOKSHA_CALL_MBIT",
+    default: "100",
+    help: "Channel of the call server, Mbit/s: streams that go through it share this much and get a lower quality before it is full; 0 — no limit",
+    managed: false,
+    kind: ParamKind::Number,
+    panel: true,
+};
+
 pub const ADMINS: Param = Param {
     env: "KOKSHA_ADMINS",
     default: "",
@@ -324,6 +333,7 @@ pub const PARAMS: &[Param] = &[
     LIVEKIT_URL,
     LIVEKIT_KEY,
     LIVEKIT_SECRET,
+    CALL_MBIT,
     ADMINS,
     TELEGRAM_TOKEN,
     TELEGRAM_PROXY,

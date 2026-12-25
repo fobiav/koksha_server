@@ -244,6 +244,8 @@ pub enum CallAction {
     Decline,
     /// An administrator mutes or unmutes a participant.
     Mute,
+    /// How much of the channel the stream of the device takes.
+    Stream,
 }
 
 impl CallAction {
@@ -254,6 +256,7 @@ impl CallAction {
             Self::Ping => "ping",
             Self::Decline => "decline",
             Self::Mute => "mute",
+            Self::Stream => "stream",
         }
     }
 
@@ -264,6 +267,7 @@ impl CallAction {
             Self::Ping,
             Self::Decline,
             Self::Mute,
+            Self::Stream,
         ]
         .into_iter()
         .find(|a| a.as_str() == s)
@@ -282,6 +286,9 @@ pub struct FedCallRequest {
     /// For `mute`: whom, and whether to mute.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mute: Option<crate::call::MuteCallRequest>,
+    /// For `stream`: how much of the channel it would take.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stream: Option<crate::call::StreamLoad>,
 }
 
 /// Answer of the call's server: the call state and, for `join`, access to LiveKit.
@@ -290,6 +297,9 @@ pub struct FedCallResponse {
     pub call: Option<CallState>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub livekit: Option<LivekitGrant>,
+    /// For `stream`: how much of the channel it may take.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stream: Option<crate::call::StreamLoad>,
 }
 
 impl FedEvent {
@@ -519,6 +529,8 @@ mod tests {
             CallAction::Leave,
             CallAction::Ping,
             CallAction::Decline,
+            CallAction::Mute,
+            CallAction::Stream,
         ] {
             assert_eq!(CallAction::parse(a.as_str()), Some(a));
         }
