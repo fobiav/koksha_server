@@ -61,6 +61,8 @@ pub struct Config {
     pub telegram_proxy: Option<String>,
     /// Fetch Telegram packs for other servers.
     pub telegram_share: bool,
+    /// Users may publish extensions (spec 03 §3.13).
+    pub extensions: bool,
     /// Servers to start getting to know the network from.
     pub seeds: Vec<String>,
     /// `None`: calls are off.
@@ -268,6 +270,7 @@ impl Config {
             raw,
             telegram_proxy,
             telegram_share: on_off(TELEGRAM_SHARE)?,
+            extensions: on_off(EXTENSIONS)?,
             seeds: domains(SEEDS)?,
             bind: get(BIND)
                 .parse()

@@ -84,6 +84,11 @@ impl Peers {
     pub fn with_telegram(&self) -> Vec<String> {
         self.having(|o| o.telegram)
     }
+
+    /// Servers that share their catalogue of extensions.
+    pub fn with_extensions(&self) -> Vec<String> {
+        self.having(|o| o.extensions)
+    }
 }
 
 /// `GET /federation/v0/hello`: a signed greeting. Both servers now know each other;

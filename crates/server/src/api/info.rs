@@ -28,5 +28,6 @@ pub async fn get_info(State(state): State<AppState>) -> ApiResult<Json<ServerInf
         file_max: state.config.file_max_bytes,
         stun: state.config.stun.clone(),
         telegram: state.config.telegram_token.is_some() || !state.peers.with_telegram().is_empty(),
+        extensions: state.config.extensions,
     }))
 }

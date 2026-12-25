@@ -13,13 +13,13 @@ Every server answers `GET https://<domain>/.well-known/koksha`:
   "version": "0.2.0",
   "protocol": 0,
   "registration": "open",
-  "offers": { "mirrors": true, "telegram": true }
+  "offers": { "mirrors": true, "telegram": true, "extensions": true }
 }
 ```
 
 - `api`: where the client and federation APIs work. If the server is on the same domain, they are equal; otherwise this is **delegation**: names are `@example.org` while the server is at `chat.example.org`. For delegation the main domain has only this file.
 - `registration`: `open` | `invite` | `closed`.
-- `offers`: what the server does for other servers: `mirrors` keeps copies of accounts (09 §9.3), `telegram` fetches Telegram sticker packs (03 §3.4.3). Absent fields mean no.
+- `offers`: what the server does for other servers: `mirrors` keeps copies of accounts (09 §9.3), `telegram` fetches Telegram sticker packs (03 §3.4.3), `extensions` shares its catalogue of extensions (03 §3.13). Absent fields mean no.
 - The server generates the answer from its settings, nobody writes it by hand.
 - Clients and servers SHOULD cache the answer for 1 hour and the server key until it changes (2.3).
 

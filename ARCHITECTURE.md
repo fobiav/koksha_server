@@ -36,6 +36,7 @@ The client uses `koksha-proto` as a git dependency, so the types of the server a
 | `calls.rs` | it is tracked who is in calls (in memory; a scheduled task removes silent devices). LiveKit tokens are in `crypto.rs`, handlers in `api/calls.rs` |
 | `api/extract.rs` | request input is extracted: the body `ApiJson`, the signed-in user `CurrentUser`, a signed request of another server `Signed<T>` |
 | `federation/` | the server contacts other servers and checks their requests: `resolver.rs` (`.well-known` + keys, cache), `Federation::call` (signature), `verify_incoming`, `outbox.rs` (delivery queue, retried by a scheduled task), `remote.rs` (profiles, search, keys of foreign users), `transport.rs` (HTTPS; servers in memory in tests). Whether a server may be contacted is `Policy::can_federate`. Handlers of `/federation/v0` are in `api/federation.rs` |
+| `api/extensions.rs` | the catalogue of extensions is kept: signatures are checked by `koksha_proto::extension`, the same code as in the client |
 | `state.rs` | the shared state for handlers is assembled; addresses of the own server (`local_name`, `local_ids`) and new ids of rooms and events (`new_id`) |
 
 ## Pattern of a handler

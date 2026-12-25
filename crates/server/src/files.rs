@@ -13,7 +13,7 @@ use sha2::{Digest, Sha256};
 use tokio::fs;
 use tokio::io::AsyncWriteExt;
 
-use crate::crypto::random_bytes;
+use crate::crypto::{hex, random_bytes};
 
 #[derive(Debug, thiserror::Error)]
 pub enum FileError {
@@ -182,14 +182,6 @@ impl FileStore {
         }
         Ok(removed)
     }
-}
-
-fn hex(bytes: &[u8]) -> String {
-    use std::fmt::Write;
-    bytes.iter().fold(String::new(), |mut s, b| {
-        let _ = write!(s, "{b:02x}");
-        s
-    })
 }
 
 #[cfg(test)]

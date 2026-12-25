@@ -161,6 +161,7 @@ impl Policy {
                 && config.federation.enabled
                 && config.relay_via.is_none(),
             telegram: (config.telegram_share || trusted) && config.telegram_token.is_some(),
+            extensions: config.extensions && config.federation.enabled,
         }
     }
 

@@ -31,4 +31,7 @@ pub struct ServerInfo {
     /// Can fetch Telegram sticker packs.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub telegram: bool,
+    /// Has a catalogue of extensions (spec 03 §3.13).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub extensions: bool,
 }

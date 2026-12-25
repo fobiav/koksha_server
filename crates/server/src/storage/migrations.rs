@@ -363,6 +363,25 @@ pub const MIGRATIONS: &[Migration] = &[
                   at          INTEGER NOT NULL
               );",
     },
+    Migration {
+        version: 19,
+        // The catalogue of extensions, own and of known servers (spec 03 §3.13).
+        sql: "CREATE TABLE extensions (
+                  owner       TEXT NOT NULL,
+                  name        TEXT NOT NULL,
+                  -- The server it was taken from; NULL: published here.
+                  origin      TEXT,
+                  record      TEXT NOT NULL,
+                  team        TEXT,
+                  card        TEXT NOT NULL,
+                  -- NULL: of another server, asked for when needed.
+                  source      TEXT,
+                  withdrawn   INTEGER NOT NULL DEFAULT 0,
+                  at          INTEGER NOT NULL,
+                  PRIMARY KEY (owner, name)
+              );
+              CREATE INDEX extensions_origin ON extensions (origin);",
+    },
 ];
 
 /// Applies all migrations newer than the current version, each in its own transaction.

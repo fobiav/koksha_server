@@ -210,6 +210,16 @@ fn schedule(state: &AppState) -> Scheduler {
             async move { api::refresh_peers(&state).await }
         },
     );
+    let extensions_state = state.clone();
+    scheduler.every_after(
+        "extensions of known servers",
+        Duration::from_secs(45),
+        Duration::from_secs(1800),
+        move || {
+            let state = extensions_state.clone();
+            async move { api::refresh_extensions(&state).await }
+        },
+    );
     if state.config.directory {
         let dir_state = state.clone();
         scheduler.every_after(

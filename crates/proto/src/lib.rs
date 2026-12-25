@@ -16,6 +16,7 @@ pub mod discovery;
 pub mod encoding;
 pub mod error;
 pub mod event;
+pub mod extension;
 pub mod federation;
 pub mod files;
 pub mod info;

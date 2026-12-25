@@ -6,6 +6,7 @@
 
 mod contacts;
 mod deletion;
+mod extensions;
 mod federation;
 mod files;
 mod keys;
@@ -19,6 +20,7 @@ mod stream;
 mod timeline;
 mod users;
 
+pub use extensions::StoredExtension;
 pub use federation::FedServerRow;
 pub use rooms::{NewRoom, RoomRow};
 pub use scheduled::{ExpiredRow, ScheduledRow};
