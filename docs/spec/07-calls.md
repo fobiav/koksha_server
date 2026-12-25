@@ -114,6 +114,10 @@ Participants exchange messages over the LiveKit data channel (`publishData`, rel
 
 **`watch`: viewers of a stream.** `{t: "watch", of: address|device, on}`: the sender started (`on: true`) or stopped watching the stream of `of`, or listening to it. Clients of the one sharing and of those who watch the same stream play a sound. LiveKit does not tell participants who is subscribed to whom.
 
+**`flow`: the speed of a stream.** The connection of the one sharing sees only the way to LiveKit; the way from LiveKit to a viewer is known to the viewer alone:
+- `{t: "tight", to: address|device, kbps}`: for a second now the stream of `to` does not get through to the sender (packets are lost for good or wait on the way), only `kbps` kbit/s come. Sent every second while it lasts, without guaranteed delivery. The one sharing sends less for a while, but not less than a fifth of the chosen speed, and then grows back by itself;
+- `{t: "state", why}`: the one sharing tells everyone why their stream is worse than chosen: `sharer` (their own network), `computer` (it does not keep up), `viewer` (one of the viewers has a slow network), `null` (everything is well). Repeated every 5 seconds while it lasts. An unknown reason counts as `null`.
+
 Rules of recording (respected by clients, the server cannot check them): while someone with `no_rec` is in the call, nobody records, and a started recording stops; consent is not needed in a direct chat and for administrators and owners of a group or a space; otherwise recording starts when all participants answered `ok: true` (wait for 30 s). A screen share is recorded without asking unless the person sharing forbids recording; the voice of a participant is added only after their `ok: true`. Participants see who records what.
 
 ## 7.9 Call record and a participant's microphone
