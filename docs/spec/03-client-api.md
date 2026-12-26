@@ -204,6 +204,7 @@ Open fields of `prefs` (read by the server):
 | Field | Values | Default |
 | --- | --- | --- |
 | `status` | `online`, `busy`, `dnd` (do not disturb: the client shows no notifications), `invisible` (offline for everyone) | `online` |
+| `status_until` | until when `status` is set, Unix ms; without it until it is changed. Read only by the person's own clients: when the time comes, or at the next start, one of them puts `online` back and removes the field. The server does not look at it | none |
 | `show_online` | who sees online state and last seen time: `all` (everyone who knows the person), `contacts`, `none` | `all` |
 | `show_online_allow` | `[address]`: who always sees it, whatever `show_online` is | `[]` |
 | `receipts` | whether others see one's read receipts | `true` |
