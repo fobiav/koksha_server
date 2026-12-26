@@ -24,16 +24,21 @@ pub async fn upload(
     CurrentUser(me): CurrentUser,
     req: Request,
 ) -> ApiResult<Json<UploadResponse>> {
-    state
-        .limits
-        .hit(&format!("upload:{}", me.user_id), ratelimit::UPLOAD)
-        .map_err(AppError::RateLimited)?;
     let max = state.config.file_max_bytes;
     let declared = req
         .headers()
         .get(header::CONTENT_LENGTH)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.parse::<u64>().ok());
+    // The declared size cannot be exceeded; without one the file counts as a large one.
+    let (kind, rule) = match declared {
+        Some(n) if n <= ratelimit::SMALL_FILE => ("upload_small", ratelimit::UPLOAD_SMALL),
+        _ => ("upload", ratelimit::UPLOAD),
+    };
+    state
+        .limits
+        .hit(&format!("{kind}:{}", me.user_id), rule)
+        .map_err(AppError::RateLimited)?;
     if declared.is_some_and(|n| n > max) {
         return Err(AppError::bad_request(format!(
             "the file is larger than {} MB",
