@@ -93,15 +93,26 @@ pub const UPLOAD: Limit = Limit {
     window: Duration::from_secs(3600),
 };
 
+/// Up to this size (as declared by the request) a file counts as a small one, bytes.
+pub const SMALL_FILE: u64 = 1024 * 1024;
+
+/// Small files uploaded by one user, not counted in [`UPLOAD`]: a sticker pack alone is up to 120
+/// pictures and the pack itself.
+pub const UPLOAD_SMALL: Limit = Limit {
+    limit: 1500,
+    window: Duration::from_secs(3600),
+};
+
 /// One-time key claims and to-device messages of one user.
 pub const KEYS: Limit = Limit {
     limit: 120,
     window: Duration::from_secs(60),
 };
 
-/// Telegram sticker import: a pack has up to 120 files.
+/// Telegram sticker import by one user, or by all users of a server that is helped: a pack has up
+/// to 120 files.
 pub const TELEGRAM: Limit = Limit {
-    limit: 400,
+    limit: 1500,
     window: Duration::from_secs(600),
 };
 

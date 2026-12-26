@@ -59,6 +59,8 @@ A server limits requests and answers `rate_limited` above the limit. All rules a
 | Password or phrase attempts | 10 per minute for a name from one address, 30 per minute from one address, 200 per minute for a name from everywhere |
 | Password checks at the same time | 2, the others wait in a queue up to 10 s |
 | Messages and to-device messages of one user | 100 MB per hour |
+| Files uploaded by one user | 1500 per hour up to 1 MB each, 120 per hour larger ones |
+| Telegram stickers for one user, or for one other server | 1500 per 10 minutes |
 | Federation requests from one address | 1200 per minute, 32 at the same time, counted before the signature is checked |
 | Servers seen for the first time from one address | 30 per hour |
 | Requests and bytes of one server | 600 per minute, 300 MB per hour |

@@ -176,6 +176,7 @@ impl TestServer {
             .uri("/api/v0/files")
             .header(header::AUTHORIZATION, format!("Bearer {token}"))
             .header(header::CONTENT_TYPE, "application/octet-stream")
+            .header(header::CONTENT_LENGTH, bytes.len())
             .body(Body::from(bytes))
             .expect("request");
         let res = self.app.clone().oneshot(req).await.expect("response");

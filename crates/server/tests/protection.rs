@@ -182,3 +182,17 @@ async fn files_leave_room_for_the_database() {
     let reply = s.upload(&token, vec![1; 1000]).await;
     assert_eq!(reply.error(), ErrorCode::Forbidden);
 }
+
+#[tokio::test]
+async fn small_files_do_not_use_up_the_limit_of_large_ones() {
+    let s = TestServer::new();
+    let token = Account::new("alice", 1).register(&s).await;
+    // A sticker pack: 120 pictures and the pack itself, more than large files are allowed.
+    for i in 0..=ratelimit::UPLOAD.limit {
+        let reply = s.upload(&token, i.to_be_bytes().to_vec()).await;
+        assert_eq!(reply.status, StatusCode::OK, "file {i}");
+    }
+    let large = vec![1; ratelimit::SMALL_FILE as usize + 1];
+    let reply = s.upload(&token, large).await;
+    assert_eq!(reply.status, StatusCode::OK);
+}
