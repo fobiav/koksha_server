@@ -120,7 +120,7 @@ for (const el of document.querySelectorAll("[data-text]")) el.textContent = text
 
 // What comes after "#" does not reach the server.
 const link = new URLSearchParams(location.hash.slice(1));
-const keys = ["invite", "from", "space", "code"].filter((k) => link.get(k));
+const keys = ["invite", "from", "space", "code", "history"].filter((k) => link.get(k));
 $("open").href += keys.map((k) => `&${k}=${encodeURIComponent(link.get(k))}`).join("");
 if (link.get("space")) {
   $("title").textContent = text.titleSpace;
