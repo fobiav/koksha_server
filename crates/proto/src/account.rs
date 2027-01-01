@@ -27,6 +27,9 @@ pub struct MeResponse {
     /// Administrator of this server: may use `/admin/…`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub admin: bool,
+    /// Who gets reports about errors and suggestions from the app (spec 03 §3.2.1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reports_to: Option<String>,
 }
 
 /// `GET /admin/stats`: how the server is doing. Sizes are in bytes.
