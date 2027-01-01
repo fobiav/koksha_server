@@ -15,6 +15,7 @@ use koksha_proto::room::Membership;
 use koksha_proto::{Event, StreamItem};
 use serde::Deserialize;
 use tokio::sync::broadcast::error::RecvError;
+use tokio::time::Instant;
 
 use super::extract::{CurrentUser, user_by_token};
 use super::rooms::remote_domains;
@@ -34,6 +35,10 @@ const AUTH_TIMEOUT: Duration = Duration::from_secs(10);
 const CLIENT_MESSAGE_MAX: usize = 64 * 1024;
 /// How often to check that the session is still valid.
 const SESSION_CHECK: Duration = Duration::from_secs(60);
+/// A client sends something (`ping`) every 30 s. One silent for longer is gone without a goodbye
+/// (the network of a phone, a computer put to sleep), and the person must not stay online. An
+/// `away` stream may be silent: a sleeping phone does not run its timers.
+const SILENCE_MAX: Duration = Duration::from_secs(100);
 
 /// A page of the stream after position `since`.
 fn page(
@@ -130,10 +135,16 @@ fn reason(e: AppError) -> String {
     }
 }
 
-async fn auth(
-    socket: &mut WebSocket,
-    state: &AppState,
-) -> Result<(UserCtx, String, i64, bool), String> {
+/// The first message of a client.
+struct Opening {
+    me: UserCtx,
+    token: String,
+    since: i64,
+    away: bool,
+    phone: bool,
+}
+
+async fn auth(socket: &mut WebSocket, state: &AppState) -> Result<Opening, String> {
     let first = tokio::time::timeout(AUTH_TIMEOUT, socket.recv())
         .await
         .map_err(|_| "no auth message".to_owned())?;
@@ -141,10 +152,18 @@ async fn auth(
         return Err("auth message expected".into());
     };
     match serde_json::from_str::<ClientMessage>(&text) {
-        Ok(ClientMessage::Auth { token, since, away }) => {
-            let me = user_by_token(state, &token).map_err(reason)?;
-            Ok((me, token, since, away))
-        }
+        Ok(ClientMessage::Auth {
+            token,
+            since,
+            away,
+            phone,
+        }) => Ok(Opening {
+            me: user_by_token(state, &token).map_err(reason)?,
+            token,
+            since,
+            away,
+            phone,
+        }),
         _ => Err("the first message must be auth".into()),
     }
 }
@@ -241,10 +260,12 @@ async fn on_client(
 }
 
 async fn run(state: &AppState, socket: &mut WebSocket) -> Result<(), String> {
-    let (me, token, since, away) = auth(socket, state).await?;
-    let (conn, changed) = state.online.connect(me.user_id, Device::of(false, away));
+    let opening = auth(socket, state).await?;
+    let me = &opening.me;
+    let device = Device::of(false, opening.away);
+    let (conn, changed) = state.online.connect(me.user_id, device, opening.phone);
     super::presence::activity_changed(state, me.user_id, changed);
-    let result = serve(state, socket, &me, &token, since, conn).await;
+    let result = serve(state, socket, &opening, conn).await;
     let changed = state.online.disconnect(me.user_id, conn);
     super::presence::activity_changed(state, me.user_id, changed);
     result
@@ -253,14 +274,17 @@ async fn run(state: &AppState, socket: &mut WebSocket) -> Result<(), String> {
 async fn serve(
     state: &AppState,
     socket: &mut WebSocket,
-    me: &UserCtx,
-    token: &str,
-    since: i64,
+    opening: &Opening,
     conn: u64,
 ) -> Result<(), String> {
+    let Opening {
+        me, token, since, ..
+    } = opening;
+    let mut may_be_silent = opening.away;
+    let mut heard = Instant::now();
     // Subscribe before reading stored items so that nothing is lost in between.
     let mut rx = state.events.subscribe();
-    let mut last = catch_up(socket, state, me.user_id, since).await?;
+    let mut last = catch_up(socket, state, me.user_id, *since).await?;
     send_json(socket, &ServerControl::Ready { pos: last }).await?;
     let mut check = tokio::time::interval(SESSION_CHECK);
     check.tick().await;
@@ -283,17 +307,23 @@ async fn serve(
                 Err(RecvError::Lagged(_)) => last = catch_up(socket, state, me.user_id, last).await?,
                 Err(RecvError::Closed) => return Ok(()),
             },
-            msg = socket.recv() => match msg {
+            () = tokio::time::sleep_until(heard + SILENCE_MAX), if !may_be_silent => {
+                return Err("no ping".into());
+            }
+            msg = socket.recv() => { heard = Instant::now(); match msg {
                 Some(Ok(Message::Text(text))) => {
                     let msg = serde_json::from_str::<ClientMessage>(&text)
                         .map_err(|_| "unknown message".to_owned())?;
+                    if let ClientMessage::Presence { away, .. } = msg {
+                        may_be_silent = away;
+                    }
                     if let Some(reply) = on_client(state, me, conn, msg).await {
                         send_json(socket, &reply).await?;
                     }
                 }
                 Some(Ok(Message::Close(_))) | None | Some(Err(_)) => return Ok(()),
                 Some(Ok(_)) => {}
-            },
+            } },
             _ = check.tick() => {
                 user_by_token(state, token).map_err(reason)?;
             }

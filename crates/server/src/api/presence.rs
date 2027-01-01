@@ -23,6 +23,7 @@ use crate::AppState;
 use crate::clock::now_ms;
 use crate::federation::remote::{domain_of, group_by_domain};
 use crate::policy::UserCtx;
+use crate::presence::Seen;
 
 /// How long to wait for another server's answer about presence.
 const QUERY_TIMEOUT: Duration = Duration::from_secs(4);
@@ -100,7 +101,7 @@ fn view(
             return Ok(Presence::hidden(owner));
         }
     }
-    let activity = state.online.activity(owner_id);
+    let Seen { activity, phone } = state.online.seen(owner_id);
     Ok(Presence {
         user: owner.to_owned(),
         activity,
@@ -110,6 +111,7 @@ fn view(
         } else {
             None
         },
+        phone,
     })
 }
 

@@ -107,6 +107,9 @@ pub enum ClientMessage {
         /// Connected only to receive, see [`ClientMessage::Presence`].
         #[serde(default)]
         away: bool,
+        /// The device is a phone, see [`crate::presence::Presence::phone`].
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        phone: bool,
     },
     Typing {
         room_id: String,

@@ -1169,7 +1169,7 @@ async fn presence_across_servers() {
     let (_conn, changed) =
         w.b.state
             .online
-            .connect(bob_id, koksha_server::presence::Device::Active);
+            .connect(bob_id, koksha_server::presence::Device::Active, false);
     assert!(changed);
     assert_eq!(
         ask().await,
