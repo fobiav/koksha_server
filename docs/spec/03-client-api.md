@@ -290,7 +290,7 @@ Large files (above `file_max` from `/api/info` or by the sender's choice) go not
 | `gone` | a seeder → the `owner` device | — | I no longer seed it |
 | `bye` | either side | `sess` | The connection is closed |
 
-`peers` is `[[address, device], …]`, the seeders known to the sender (at most 32). Whoever does not know the file silently ignores `want`. The DTLS fingerprint in `sdp` comes inside Olm, so the server cannot replace it. A downloader keeps at most 8 connections.
+`peers` is `[[address, device], …]`, the seeders known to the sender (at most 32). Whoever does not know the file silently ignores `want`. The DTLS fingerprint in `sdp` comes inside Olm, so the server cannot replace it. A downloader takes from at most 8 devices at once. Once the first connection to a device is open, it may send the same device up to 7 more `want`, each with its own new `sess`: a connection slows down after every lost packet, and only several of them together fill a long route. A device gives one downloader at most 8 connections and silently ignores the rest (older versions give one).
 
 **The data channel** `koksha-p2p` is ordered and reliable. Requests are JSON text from the downloader: `{"t":"hashes"}` (the list of piece hashes), `{"t":"get","i":N}` (piece N, at most 4 unanswered requests per connection). Answers are binary frames `[kind u8][number u32][offset u32][data up to 16 KiB]` (big-endian numbers): kind 0 is the bytes of the hash list (number 0), kind 1 the data of piece N. A request that cannot be served is answered with the text `{"t":"no","i":N}`. The downloader checks the hash list against `root` and each piece against its hash; on a mismatch the connection is closed and the piece is requested from someone else.
 
