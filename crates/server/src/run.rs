@@ -45,12 +45,14 @@ pub struct Running {
 }
 
 impl Running {
-    /// Stops it: new connections are not accepted, started requests are finished.
+    /// Stops it: new connections are not accepted, started requests are finished, streams are
+    /// closed.
     pub async fn stop(self) {
         for t in [&self.relay, &self.direct].into_iter().flatten() {
             t.abort();
         }
         let _ = self.stop.send(());
+        self.state.events.close();
         let _ = self.task.await;
         tracing::info!("server stopped");
     }
