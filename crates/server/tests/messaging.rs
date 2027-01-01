@@ -782,17 +782,15 @@ async fn presence_online_idle_offline_and_visibility() {
     let addr = listener.local_addr().expect("addr");
     let app = w.s.app.clone();
     tokio::spawn(async move { axum::serve(listener, app).await });
-    let connect = |token: String| async move {
+    let connect = |mut auth: Value| async move {
         let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/api/v0/ws"))
             .await
             .expect("connect");
-        ws.send(Message::Text(
-            json!({"t": "auth", "token": token, "since": i64::MAX})
-                .to_string()
-                .into(),
-        ))
-        .await
-        .expect("auth");
+        auth["t"] = "auth".into();
+        auth["since"] = i64::MAX.into();
+        ws.send(Message::Text(auth.to_string().into()))
+            .await
+            .expect("auth");
         assert_eq!(ws_next(&mut ws).await["t"], "ready");
         ws
     };
@@ -807,8 +805,8 @@ async fn presence_online_idle_offline_and_visibility() {
         }
     };
 
-    let mut sergey = connect(w.sergey.clone()).await;
-    let mut anna = connect(w.anna.clone()).await;
+    let mut sergey = connect(json!({"token": w.sergey})).await;
+    let mut anna = connect(json!({"token": w.anna})).await;
     let p = next_presence(&mut sergey).await;
     assert_eq!(
         p,
@@ -865,6 +863,30 @@ async fn presence_online_idle_offline_and_visibility() {
     let p = next_presence(&mut sergey).await;
     assert_eq!(p["activity"], "offline");
     assert!(p["last_seen"].is_i64(), "{p}");
+
+    // Back, now from a phone.
+    w.s.put("/api/v0/me/prefs", &w.anna, json!({})).await;
+    next_presence(&mut sergey).await;
+    let _phone = connect(json!({"token": w.anna, "phone": true})).await;
+    let p = next_presence(&mut sergey).await;
+    assert_eq!(
+        p,
+        json!({"user": ANNA, "activity": "online", "status": "online", "phone": true})
+    );
+    // Its network is gone without a word; Sergey's closed app may be silent.
+    let away = json!({"t": "presence", "idle": true, "away": true});
+    sergey
+        .send(Message::Text(away.to_string().into()))
+        .await
+        .expect("away");
+    while w.s.state.online.count() > 1 {
+        tokio::task::yield_now().await;
+    }
+    tokio::time::pause();
+    tokio::time::advance(std::time::Duration::from_secs(101)).await;
+    tokio::time::resume();
+    let p = next_presence(&mut sergey).await;
+    assert_eq!(p["activity"], "offline");
 }
 
 #[tokio::test]

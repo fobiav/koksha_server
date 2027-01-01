@@ -87,6 +87,9 @@ pub struct Presence {
     /// When last online, ms; only when offline and the time is not hidden.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_seen: Option<i64>,
+    /// Online (`online`), and only from a phone.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub phone: bool,
 }
 
 impl Presence {
@@ -97,6 +100,7 @@ impl Presence {
             activity: Activity::Offline,
             status: None,
             last_seen: None,
+            phone: false,
         }
     }
 }
