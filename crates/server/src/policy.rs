@@ -228,17 +228,7 @@ impl Policy {
         if from.address == to.address {
             return Ok(());
         }
-        if storage.is_deleted(to.address)? {
-            return Err(ApiError::new(ErrorCode::Gone, "the account is deleted").into());
-        }
-        // Each side is checked on its own server: here, those of this server.
-        for (side, other) in [(from, to), (to, from)] {
-            if let Some(id) = side.local_id
-                && storage.is_blocked(id, other.address)?
-            {
-                return Err(forbidden("the conversation is blocked").into());
-            }
-        }
+        self.not_blocked(storage, from, to)?;
         let mut mutual = true;
         for (side, other) in [(from, to), (to, from)] {
             if let Some(id) = side.local_id {
@@ -254,6 +244,43 @@ impl Policy {
             return Ok(());
         }
         Err(forbidden("send a contact request first").into())
+    }
+
+    /// Whether `from` may create a direct chat with `to` or write in it: [`Policy::can_chat`], and the
+    /// person who gets reports hears everyone of their server (spec 03 §3.2.1).
+    pub fn can_write(
+        &self,
+        config: &Config,
+        storage: &Storage,
+        from: &Party<'_>,
+        to: &Party<'_>,
+        dm_room: Option<&str>,
+    ) -> Result<(), PolicyError> {
+        if config.reports_to.as_deref() == Some(to.address) {
+            return self.not_blocked(storage, from, to);
+        }
+        self.can_chat(storage, from, to, dm_room)
+    }
+
+    /// Neither has blocked the other and `to` still exists.
+    fn not_blocked(
+        &self,
+        storage: &Storage,
+        from: &Party<'_>,
+        to: &Party<'_>,
+    ) -> Result<(), PolicyError> {
+        if storage.is_deleted(to.address)? {
+            return Err(ApiError::new(ErrorCode::Gone, "the account is deleted").into());
+        }
+        // Each side is checked on its own server: here, those of this server.
+        for (side, other) in [(from, to), (to, from)] {
+            if let Some(id) = side.local_id
+                && storage.is_blocked(id, other.address)?
+            {
+                return Err(forbidden("the conversation is blocked").into());
+            }
+        }
+        Ok(())
     }
 
     /// Whether `from` may send to-device messages to `to` (passing room keys): always to oneself,

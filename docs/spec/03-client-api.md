@@ -68,6 +68,12 @@ The order of `pinned` is the order of pinning. `muted` with `0` means forever. T
 
 The right to write directly, create a direct chat and add to a group (`can_chat`) is checked by the **recipient's** server: neither has blocked the other, and they are mutual contacts, or share a group, or the recipient has already written in this chat. Otherwise only a contact request is possible.
 
+### 3.2.1 Reports about errors and suggestions
+
+`GET /me` → `reports_to`: the address of the person who gets reports from the app (`KOKSHA_REPORTS_TO`); absent if nobody is named, a report can then only be saved to a file. Anyone who has not been blocked may create a direct chat with this person and write to them, without a contact request. Each server checks its own setting, so a person on another server gets reports only if their own server names them too.
+
+A report is an ordinary encrypted message in that direct chat with the field `report: {kind, version, system, minutes?}`: `kind` is `bug` or `idea`, `version` and `system` are those of the app, `body` is the description. The journal of the last `minutes` is in `attachments` as `text/plain`; it has no message texts, and addresses in it are hidden. An `idea` has no journal. The client shows the person all of it before sending.
+
 ## 3.3 Rooms
 
 | Request | What it does |
@@ -128,6 +134,7 @@ The server does not see the content; the fields below are an agreement between c
 - `forwarded`: `{from, ts}` for a forwarded message: `from` is the address of the original author (empty if hidden), `ts` is the time of the original (ms). `body`, `format` and `attachments` are forwarded as they are (the file key is already inside the encrypted content; the recipient downloads a file of another server through their own).
 - `attachments`: `[{uri, name, mime, size, key, sha256}]`.
 - `ext`: the name of the extension that has sent this message in the person's name (3.13). Shown as "via …"; such messages are not given to extensions.
+- `report`: a report about an error or a suggestion (§3.2.1).
 - `spoiler: true`: attachments under a spoiler: pictures and videos are blurred until clicked.
 
 A client MUST skip unknown fields.

@@ -7,6 +7,7 @@ use std::time::Duration;
 use axum::http::{Method, StatusCode};
 use common::{Account, TestServer};
 use futures_util::{SinkExt, StreamExt};
+use koksha_proto::account::MeResponse;
 use koksha_proto::contacts::{
     ContactRequestOutcome, ContactsResponse, NewContactRequest, NewContactResponse,
     UserSearchResponse,
@@ -34,7 +35,11 @@ const OLEG: &str = "oleg@test.local";
 
 impl World {
     async fn new() -> Self {
-        let s = TestServer::new();
+        Self::with(|_| {}).await
+    }
+
+    async fn with(tweak: impl FnOnce(&mut koksha_server::config::Config)) -> Self {
+        let s = TestServer::with(tweak);
         let sergey = Account::new("sergey", 1).register(&s).await;
         let anna = Account::new("anna", 2).register(&s).await;
         let oleg = Account::new("oleg", 3).register(&s).await;
@@ -1025,4 +1030,31 @@ async fn pinned_messages() {
         .await;
     assert_eq!(r.status, StatusCode::OK);
     assert!(pins().await.is_empty());
+}
+
+#[tokio::test]
+async fn everyone_may_write_to_the_one_who_gets_reports() {
+    let w = World::with(|c| c.reports_to = Some(ANNA.into())).await;
+    let me: MeResponse = w.s.get("/api/v0/me", Some(&w.oleg)).await.json();
+    assert_eq!(me.reports_to.as_deref(), Some(ANNA));
+
+    let r = w.create(&w.anna, RoomKind::Dm, &[OLEG], None).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "only towards them");
+    let r = w
+        .create(&w.oleg, RoomKind::Group, &[ANNA], Some("Group"))
+        .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "no right to add them");
+
+    let room = w.room(&w.oleg, RoomKind::Dm, &[ANNA], None).await;
+    w.send(&w.oleg, &room, "1", "a report").await;
+    w.send(&w.anna, &room, "2", "an answer").await;
+
+    let r =
+        w.s.put(&format!("/api/v0/blocks/{OLEG}"), &w.anna, json!({}))
+            .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT);
+    let r = w
+        .send_raw(&w.oleg, &room, "3", "message", json!({"body": "more"}))
+        .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "a block is stronger");
 }

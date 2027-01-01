@@ -73,7 +73,8 @@ pub(super) fn check_dm(state: &AppState, me: &UserCtx, room_id: &str) -> ApiResu
     if let Some(peer) = dm_peer(state, room_id, &me.address)? {
         if state.local_name(&peer).is_none() {
             // The other side is on another server: its half of the rule is checked there.
-            state.policy.can_chat(
+            state.policy.can_write(
+                &state.config,
                 &state.storage,
                 &me.party(),
                 &Party::remote(&peer),
@@ -82,7 +83,8 @@ pub(super) fn check_dm(state: &AppState, me: &UserCtx, room_id: &str) -> ApiResu
             return Ok(());
         }
         let (user, address) = local_user(state, &peer)?;
-        state.policy.can_chat(
+        state.policy.can_write(
+            &state.config,
             &state.storage,
             &me.party(),
             &Party::local(user.id, &address),
@@ -367,7 +369,8 @@ pub async fn create(
             if let Some(id) = state.storage.room_by_dm_key(&key)? {
                 return summary_for(&state, &id, &me);
             }
-            state.policy.can_chat(
+            state.policy.can_write(
+                &state.config,
                 &state.storage,
                 &me.party(),
                 &Party::local(user.id, &address),

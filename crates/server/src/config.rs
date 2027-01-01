@@ -10,6 +10,7 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 
 use koksha_proto::discovery::RegistrationMode;
+use koksha_proto::user::{address, normalize_username, split_address};
 
 pub use koksha_deploy::params::*;
 
@@ -57,6 +58,8 @@ pub struct Config {
     pub call_kbps: Option<u32>,
     /// Names of server administrators; empty — the first registered user.
     pub admins: Vec<String>,
+    /// Address of the person who gets reports from the app (spec 03 §3.2.1).
+    pub reports_to: Option<String>,
     /// Telegram bot for importing stickers.
     pub telegram_token: Option<String>,
     /// Proxy for requests to Telegram.
@@ -251,6 +254,16 @@ impl Config {
             .map(|a| a.trim().to_ascii_lowercase())
             .filter(|a| !a.is_empty())
             .collect();
+        let reports_to = match get(REPORTS_TO).trim().to_ascii_lowercase() {
+            s if s.is_empty() => None,
+            s => {
+                let (name, at) = split_address(&s).unwrap_or((&s, &domain));
+                normalize_username(name)
+                    .filter(|_| !at.contains(['/', ' ']))
+                    .map(|name| Some(address(&name, at)))
+                    .ok_or_else(|| bad(REPORTS_TO, "a name or an address name@domain expected"))?
+            }
+        };
         let telegram_token = Some(get(TELEGRAM_TOKEN).trim().to_owned()).filter(|t| !t.is_empty());
         if telegram_token.as_deref().is_some_and(|t| {
             !t.contains(':')
@@ -296,6 +309,7 @@ impl Config {
             stun,
             call_kbps: (call_mbit > 0).then_some(call_mbit * 1000),
             admins,
+            reports_to,
             telegram_token,
             livekit,
             federation,
@@ -411,6 +425,25 @@ mod tests {
         })
         .expect("ok");
         assert_eq!(ok.direct, Some(8443));
+    }
+
+    #[test]
+    fn reports_go_to_a_name_here_or_to_an_address() {
+        let to = |v: &str| {
+            Config::from_lookup(|k| match k {
+                _ if k == REPORTS_TO.env => Some(v.into()),
+                _ if k == DOMAIN.env => Some("home.test".into()),
+                _ => None,
+            })
+            .map(|c| c.reports_to)
+        };
+        assert_eq!(to(" ").expect("empty"), None);
+        assert_eq!(to("Alex").expect("name").as_deref(), Some("alex@home.test"));
+        assert_eq!(
+            to("alex@x.test").expect("address").as_deref(),
+            Some("alex@x.test")
+        );
+        assert!(to("a b").is_err() && to("alex@x@y").is_err());
     }
 
     #[test]

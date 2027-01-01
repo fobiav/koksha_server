@@ -34,6 +34,7 @@ pub async fn me(
             .map(|(server, synced_at)| BackupServerInfo { server, synced_at }),
         backup_auto: state.storage.backup_auto(me.user_id)?,
         admin: super::admin::is_admin(&state, &me.username)?,
+        reports_to: state.config.reports_to.clone(),
     }))
 }
 

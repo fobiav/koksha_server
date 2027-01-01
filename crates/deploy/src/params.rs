@@ -167,6 +167,14 @@ pub const ADMINS: Param = Param {
     kind: ParamKind::List,
     panel: false,
 };
+pub const REPORTS_TO: Param = Param {
+    env: "KOKSHA_REPORTS_TO",
+    default: "",
+    help: "Who gets reports about errors and suggestions from the app: a name on this server or an address name@domain. Everyone on this server may write to this person. Empty — a report can only be saved to a file",
+    managed: false,
+    kind: ParamKind::Text,
+    panel: true,
+};
 pub const TELEGRAM_TOKEN: Param = Param {
     env: "KOKSHA_TELEGRAM_TOKEN",
     default: "",
@@ -335,6 +343,7 @@ pub const PARAMS: &[Param] = &[
     LIVEKIT_SECRET,
     CALL_MBIT,
     ADMINS,
+    REPORTS_TO,
     TELEGRAM_TOKEN,
     TELEGRAM_PROXY,
     TELEGRAM_SHARE,

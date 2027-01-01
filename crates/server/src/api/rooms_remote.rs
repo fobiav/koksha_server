@@ -73,7 +73,7 @@ pub fn fresh_txn() -> String {
 }
 
 /// A direct chat with a user of another server (spec 04 §4.4): first their server creates its copy
-/// (and checks its own `can_chat` rule), then we do.
+/// (and checks its own `can_write` rule), then we do.
 pub(super) async fn create_remote_dm(
     state: &AppState,
     me: &UserCtx,
@@ -86,9 +86,13 @@ pub(super) async fn create_remote_dm(
         return summary_for(state, &id, me);
     }
     state.policy.can_federate(&state.config, &domain)?;
-    state
-        .policy
-        .can_chat(&state.storage, &me.party(), &Party::remote(&peer), None)?;
+    state.policy.can_write(
+        &state.config,
+        &state.storage,
+        &me.party(),
+        &Party::remote(&peer),
+        None,
+    )?;
     let proposed = state.new_id('!');
     let res: FedDmResponse = state
         .federation
@@ -164,7 +168,8 @@ pub fn accept_remote_dm(
     if let Some(id) = state.storage.room_by_dm_key(&key)? {
         return Ok(FedDmResponse { room_id: id });
     }
-    state.policy.can_chat(
+    state.policy.can_write(
+        &state.config,
         &state.storage,
         &Party::remote(&creator),
         &Party::local(user.id, &peer),
@@ -588,7 +593,8 @@ fn import_dm_event(
                 && let Some(name) = state.local_name(&peer)
                 && let Some(local) = state.storage.user_by_name(name)?
             {
-                state.policy.can_chat(
+                state.policy.can_write(
+                    &state.config,
                     &state.storage,
                     &Party::remote(&sender.user),
                     &Party::local(local.id, &peer),
