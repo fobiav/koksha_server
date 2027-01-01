@@ -142,6 +142,12 @@ Half of the time between the two is how long input takes, together with the work
 
 The media is encrypted between the two devices (DTLS-SRTP). The fingerprints go in `sdp`, which only those with the call key can read or make, so neither server can get in between. STUN servers are the ones from `/api/info`; there is no TURN. The participants of a direct connection learn each other's IP address, so a client asks before that in rooms with people who may not know each other.
 
+**`direct_voice`: voices past LiveKit, prepared and not used yet.** In a call of a direct chat the voice may go the same way: over WebRTC connections past the call server, with the messages of `direct` (`way`, `ask`, `offer`, `answer`, `ice`, `bye`) in a topic of their own. Each of the two sends its microphone and asks for the other one, so there are two connections, one for each direction. They carry only sound and have no data channels.
+- The microphone is published in LiveKit as well. The other side stays subscribed until the direct connection is up, and subscribes again when it is lost, so a call begins without waiting and goes on where no direct connection is possible.
+- Who is in the call, whether a microphone is muted, the camera and data still go through LiveKit.
+- A client that does not know the topic never asks, and hears the voice from LiveKit.
+- Before this is turned on: a lost connection is noticed only after a few seconds, and the voice is silent until then; the picture of the camera may run ahead of or behind the voice, because they come by different ways; and people must be told that they learn each other's IP address in a call, not only when watching a stream.
+
 Rules of recording (respected by clients, the server cannot check them): while someone with `no_rec` is in the call, nobody records, and a started recording stops; consent is not needed in a direct chat and for administrators and owners of a group or a space; otherwise recording starts when all participants answered `ok: true` (wait for 30 s). A screen share is recorded without asking unless the person sharing forbids recording; the voice of a participant is added only after their `ok: true`. Participants see who records what.
 
 ## 7.9 Call record and a participant's microphone
