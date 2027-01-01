@@ -5,7 +5,7 @@
 //! to subscribers. Delivery is done by subscribers (client WebSockets). A new way of delivery is a
 //! new subscriber, handlers do not change.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use koksha_proto::{Event, StreamItem};
 use tokio::sync::broadcast;
@@ -45,21 +45,24 @@ fn is_ephemeral(event: &Event) -> bool {
 
 #[derive(Clone)]
 pub struct EventBus {
-    tx: broadcast::Sender<Delivery>,
+    /// `None`: the server has stopped. Locked from getting the positions to the broadcast:
+    /// subscribers skip positions lower than the last one sent, so two broadcasts must not overtake
+    /// each other.
+    tx: Arc<Mutex<Option<broadcast::Sender<Delivery>>>>,
     storage: Storage,
-    /// Held from getting the positions to the broadcast: subscribers skip positions lower than
-    /// the last one sent, so two broadcasts must not overtake each other.
-    order: Arc<Mutex<()>>,
 }
 
 impl EventBus {
     pub fn new(storage: Storage) -> Self {
         let (tx, _) = broadcast::channel(CAPACITY);
         Self {
-            tx,
+            tx: Arc::new(Mutex::new(Some(tx))),
             storage,
-            order: Arc::default(),
         }
+    }
+
+    fn tx(&self) -> MutexGuard<'_, Option<broadcast::Sender<Delivery>>> {
+        self.tx.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Sends a message to users of this server (`user_id`).
@@ -67,7 +70,7 @@ impl EventBus {
         if users.is_empty() {
             return Ok(());
         }
-        let _order = self.order.lock().unwrap_or_else(|e| e.into_inner());
+        let tx = self.tx();
         let recipients = if is_ephemeral(&event) {
             users.iter().map(|&id| (id, None)).collect()
         } else {
@@ -78,16 +81,27 @@ impl EventBus {
                 .collect()
         };
         // No subscribers is fine: everything stored comes on connection.
-        let _ = self.tx.send(Delivery {
-            recipients,
-            event: Arc::new(event),
-        });
+        if let Some(tx) = tx.as_ref() {
+            let _ = tx.send(Delivery {
+                recipients,
+                event: Arc::new(event),
+            });
+        }
         Ok(())
     }
 
     /// Subscription to all further broadcasts.
     pub fn subscribe(&self) -> broadcast::Receiver<Delivery> {
-        self.tx.subscribe()
+        match self.tx().as_ref() {
+            Some(tx) => tx.subscribe(),
+            None => broadcast::channel(1).1,
+        }
+    }
+
+    /// The server stops: every subscriber ends after what was already sent, and a client connects
+    /// again, to the server started instead of this one.
+    pub fn close(&self) {
+        self.tx().take();
     }
 }
 
@@ -112,6 +126,17 @@ mod tests {
         let item = d.item_for(7).expect("for 7");
         assert_eq!(item.pos, None);
         assert!(d.item_for(8).is_none());
+    }
+
+    #[tokio::test]
+    async fn closing_ends_every_stream() {
+        let bus = EventBus::new(Storage::in_memory().expect("storage"));
+        let mut before = bus.subscribe();
+        bus.clone().close();
+        let closed = broadcast::error::RecvError::Closed;
+        assert_eq!(before.recv().await.expect_err("closed"), closed);
+        let mut after = bus.subscribe();
+        assert_eq!(after.recv().await.expect_err("closed"), closed);
     }
 
     #[test]
