@@ -62,7 +62,7 @@ Both are stored in the stream like other events, so a device that connects later
 
 ## 7.6 Encryption of a call
 
-Calls use LiveKit's end-to-end encryption (frames are encrypted on the client, the SFU does not see them). The shared call key (32 random bytes) is made by the first device of the call. Only devices that are in the call now get the key: it is sent as a to-device message over Olm (section 5.2, `to_device`) of type `call_key`:
+Calls use LiveKit's end-to-end encryption (frames are encrypted on the client, the SFU does not see them). LiveKit does not encrypt AV1, so a client never publishes AV1 in a call. The shared call key (32 random bytes) is made by the first device of the call. Only devices that are in the call now get the key: it is sent as a to-device message over Olm (section 5.2, `to_device`) of type `call_key`:
 
 ```json
 { "type": "call_key", "content": { "room_id": "!abc@…", "call_id": "c_…", "key": "<base64url>", "index": 0 } }
@@ -132,7 +132,7 @@ Participants exchange messages over the LiveKit data channel (`publishData`, rel
 
 Half of the time between the two is how long input takes, together with the work of both clients; how long frames are in the network is known from WebRTC. A client that does not know the topic does not answer, and nothing is shown for its side.
 
-**`direct`: a stream past LiveKit.** The one sharing may send the picture and the sound of the stream straight to each viewer over a separate WebRTC connection. Voices, cameras and data stay on LiveKit, and the stream is published there too: whoever fails to connect directly watches it from there, and LiveKit does not take a picture that nobody asks it for.
+**`direct`: a stream past LiveKit.** The one sharing may send the picture and the sound of the stream straight to each viewer over a separate WebRTC connection. Voices, cameras and data stay on LiveKit, and the stream is published there too: whoever fails to connect directly watches it from there, and LiveKit does not take a picture that nobody asks it for. The codecs of the two ways may differ: AV1 goes only directly (7.6).
 - `{t: "way", on}`: the one sharing tells everyone whether their stream can be watched directly; sent when the stream starts or the choice changes, and to whoever says `{t: "hello"}` (a newcomer);
 - `{t: "ask", s}` to the one sharing: a viewer wants the stream directly; `s` is a random id of this connection, and all the messages below carry it. The one sharing answers `{t: "offer", s, sdp}`, the viewer `{t: "answer", s, sdp}`, and both send `{t: "ice", s, c, m, i}` (a candidate, `sdpMid`, `sdpMLineIndex`);
 - `{t: "show", s, on}`: the viewer does not see the picture now (the window is hidden) or sees it again; without it only the sound is sent;
