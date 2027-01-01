@@ -25,6 +25,8 @@ In Docker mode the program runs in the plain `alpine` image as an ordinary user;
 
 Before anything is changed, `install` checks that the ports it needs are free: 80 and 443 (or `INSTALL_PORT`), 7881/tcp and the UDP range of LiveKit. If one is busy, it stops and names the program that holds it. Other programs and containers are never touched.
 
+With calls on, `install` and `update` raise the limits of the system's network buffers (`net.core.rmem_max`, `net.core.wmem_max`) to 5 MB in `/etc/sysctl.d/60-koksha.conf`: with the usual 200 KB the system drops packets of a stream before LiveKit reads them. A bigger limit that is already set stays. Where the VPS does not allow the change, the installation goes on without it.
+
 If `.env` has `KOKSHA_RELAY=on` (a relay, 10 §10.4), the Caddyfile gets a global `on_demand_tls` with `ask` to `/relay/v0/allowed` and an `https://` site with on-demand certificates.
 
 `install` saves the choices (mode, Caddy, voice, ports, image), nothing secret, in `install.conf`; `update` takes them from there, downloads the program and keeps the settings in `.env` (the invite code, LiveKit keys). `backup` stops the server while copying and puts `data` and `.env` in `backups/koksha-DATE.tar.gz` (the app downloads the archive over SFTP).

@@ -112,6 +112,15 @@ fn simple_install_update_backup() {
         .find_map(|l| l.strip_prefix("KOKSHA_LIVEKIT_KEY="))
         .expect("key");
     assert!(read(&root, "livekit.yaml").contains(&format!("{key}: ")));
+    // The limits are raised to 5 MB, and a bigger one of the system is not lowered.
+    let limits: Vec<u64> = read(&root, "sysctl.conf")
+        .lines()
+        .filter_map(|l| l.split_once(" = ")?.1.parse().ok())
+        .collect();
+    assert!(
+        limits.len() == 2 && limits.iter().all(|v| *v >= 5_000_000),
+        "{limits:?}"
+    );
 
     // The nightly update is on by default.
     assert!(read(&root, "systemd/koksha-update.timer").contains("OnCalendar="));
@@ -165,6 +174,7 @@ fn advanced_without_caddy_and_voice() {
     let compose = read(&root, "docker-compose.yml");
     assert!(compose.contains("\"8080:3000\""));
     assert!(!compose.contains("caddy") && !compose.contains("livekit"));
+    assert!(!root.join("sysctl.conf").exists());
     assert!(!root.join("Caddyfile").exists());
     assert!(!root.join("autoupdate.sh").exists());
     let example = read(&root, "proxy.Caddyfile");
