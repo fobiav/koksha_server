@@ -35,6 +35,7 @@ MEM_LIMIT="${INSTALL_MEM_LIMIT:-150m}"
 AUTO_UPDATE="${INSTALL_AUTO_UPDATE:-on}"     # on: check for a new release every night
 LK_UDP_START="${INSTALL_LK_UDP_START:-50000}"
 LK_UDP_END="${INSTALL_LK_UDP_END:-50100}"
+UDP_BUFFER=5000000                           # bytes, what LiveKit asks for
 DRY_RUN="${INSTALL_DRY_RUN:-}"               # 1: only files, no apt/docker/systemctl
 
 STEP="check"
@@ -173,6 +174,19 @@ keys:
   $(env_get KOKSHA_LIVEKIT_KEY): $(env_get KOKSHA_LIVEKIT_SECRET)
 YAML
   chmod 600 "$ROOT/livekit.yaml"
+}
+
+# The system drops call packets when the receive buffer is small, and LiveKit cannot have a bigger one
+# than the system allows. A bigger limit set by the owner stays.
+write_sysctl() {
+  local key now
+  {
+    echo "# Network buffers for Koksha calls (written by the installer)."
+    for key in net.core.rmem_max net.core.wmem_max; do
+      now="$(sysctl -n "$key" 2>/dev/null || echo 0)"
+      echo "$key = $((now > UDP_BUFFER ? now : UDP_BUFFER))"
+    done
+  } >"$ROOT/sysctl.conf"
 }
 
 write_caddyfile() {
@@ -319,7 +333,10 @@ files() {
   mkdir -p "$ROOT"
   [ "$ACTION" = install ] && save_conf
   write_env
-  [ "$VOICE" = on ] && write_livekit_config
+  if [ "$VOICE" = on ]; then
+    write_livekit_config
+    write_sysctl
+  fi
   if [ "$MODE" = docker ]; then
     write_compose
     [ "$CADDY" = on ] && write_caddyfile "$ROOT/Caddyfile" koksha:3000 livekit:7880
@@ -425,9 +442,17 @@ firewall() {
   fi
 }
 
+# Some virtual machines (containers of the host) may not change these limits: calls work without it.
+network_buffers() {
+  [ "$VOICE" = on ] || return 0
+  run cp "$ROOT/sysctl.conf" /etc/sysctl.d/60-koksha.conf
+  run sysctl -q -p /etc/sysctl.d/60-koksha.conf || echo "the network buffers could not be changed"
+}
+
 start() {
   step start
   firewall >/dev/null
+  network_buffers
   if [ "$MODE" = docker ]; then
     run docker compose -f "$ROOT/docker-compose.yml" pull -q
     run docker compose -f "$ROOT/docker-compose.yml" up -d --remove-orphans --force-recreate
@@ -442,7 +467,11 @@ start() {
     run systemctl daemon-reload
     run systemctl enable --now koksha
     run systemctl restart koksha
-    [ "$VOICE" = on ] && run systemctl enable --now koksha-livekit
+    if [ "$VOICE" = on ]; then
+      # Its settings and the buffers are read at the start.
+      run systemctl enable koksha-livekit
+      run systemctl restart koksha-livekit
+    fi
   fi
   return 0
 }
