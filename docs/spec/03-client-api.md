@@ -40,7 +40,7 @@ Errors: `conflict`: the name is taken; `forbidden`: registration is closed or th
 ### 3.1.1 Client preferences in `prefs.enc`
 
 `enc` is base64 of XChaCha20-Poly1305 (the key is HKDF-SHA256 of the identity key seed, salt `koksha prefs`, info `enc`: it does not change with the password or a move) over the JSON
-`{pinned: [room_id], muted: {room_id: until_ms | 0}, unread: [room_id], aliases: {address: name}, notes: {address: text}, stickers: [pack reference + own], no_rec: true?, dismissed: [event_id]?}` (packs: §3.4.3; `no_rec` forbids recording calls with me, 07 §7.8; `dismissed` — messages deleted only for me, the latest 1500).
+`{pinned: [room_id], muted: {room_id: until_ms | 0}, unread: [room_id], aliases: {address: name}, notes: {address: text}, stickers: [pack reference + own], no_rec: true?, dismissed: [event_id]?, mentions_quiet: [room_id]?, group_mentions_quiet: [room_id]?, reports_solved: [event_id]?, reports_state: {event_id: "working" | "checking" | "postponed"}?}` (packs: §3.4.3; `no_rec` forbids recording calls with me, 07 §7.8; `dismissed` — messages deleted only for me, the latest 1500; `mentions_quiet`, `group_mentions_quiet` — rooms where mentions of me, or calls to everybody, do not notify; `reports_*` — states of the reports I have got, without a record a report is waiting).
 The order of `pinned` is the order of pinning. `muted` with `0` means forever. The client keeps unknown fields as they are.
 
 ### 3.1.2 First and last name, administrators, personal invite
@@ -131,6 +131,7 @@ The server does not see the content; the fields below are an agreement between c
 - `format`: `"markup"` means `body` has markup. Without the field it is plain text and markup characters are shown as they are. Markup is pairs of equal markers, a marker is not nested into itself: `**bold**`, `*italic*`, `__underlined__`, `~~strikethrough~~`, `` `code` ``, `||spoiler||` (hidden until clicked, replaced with `▒▒▒` in notifications and previews). A marker without a pair is ordinary text.
 - `reply_to`: `event_id` of the message in this room being answered.
 - `quote`: only with `reply_to`: the quoted part of that message (up to 1024 characters). The client shows it instead of the beginning of the message.
+- `mentions`: `[{text, user} | {text, group}]`, up to 50: `text` is what is written in `body` with the "@" (up to 200 bytes), `user` is the address of the person, `group` is `online` (those who are online at this moment), `here` (those who see this channel) or `everyone`. The device of the recipient decides whether the message calls them; such a message notifies in a muted room too, unless it is turned off there (§3.1.1).
 - `forwarded`: `{from, ts}` for a forwarded message: `from` is the address of the original author (empty if hidden), `ts` is the time of the original (ms). `body`, `format` and `attachments` are forwarded as they are (the file key is already inside the encrypted content; the recipient downloads a file of another server through their own).
 - `attachments`: `[{uri, name, mime, size, key, sha256}]`.
 - `ext`: the name of the extension that has sent this message in the person's name (3.13). Shown as "via …"; such messages are not given to extensions.
