@@ -40,7 +40,7 @@ Errors: `conflict`: the name is taken; `forbidden`: registration is closed or th
 ### 3.1.1 Client preferences in `prefs.enc`
 
 `enc` is base64 of XChaCha20-Poly1305 (the key is HKDF-SHA256 of the identity key seed, salt `koksha prefs`, info `enc`: it does not change with the password or a move) over the JSON
-`{pinned: [room_id], muted: {room_id: until_ms | 0}, unread: [room_id], aliases: {address: name}, notes: {address: text}, stickers: [pack reference + own], no_rec: true?, dismissed: [event_id]?, mentions_quiet: [room_id]?, group_mentions_quiet: [room_id]?, reports_solved: [event_id]?, reports_state: {event_id: "working" | "checking" | "postponed"}?}` (packs: §3.4.3; `no_rec` forbids recording calls with me, 07 §7.8; `dismissed` — messages deleted only for me, the latest 1500; `mentions_quiet`, `group_mentions_quiet` — rooms where mentions of me, or calls to everybody, do not notify; `reports_*` — states of the reports I have got, without a record a report is waiting).
+`{pinned: [room_id], muted: {room_id: until_ms | 0}, unread: [room_id], aliases: {address: name}, notes: {address: text}, stickers: [pack reference + own], no_rec: true?, dismissed: [event_id]?, mentions_quiet: [room_id]?, group_mentions_quiet: [room_id]?, reports_solved: [event_id]?, reports_state: {event_id: "waiting" | "working" | "checking" | "postponed"}?}` (packs: §3.4.3; `no_rec` forbids recording calls with me, 07 §7.8; `dismissed` — messages deleted only for me, the latest 1500; `mentions_quiet`, `group_mentions_quiet` — rooms where mentions of me, or calls to everybody, do not notify; `reports_*` — states of the reports I have got, without a record a report is waiting).
 The order of `pinned` is the order of pinning. `muted` with `0` means forever. The client keeps unknown fields as they are.
 
 ### 3.1.2 First and last name, administrators, personal invite
@@ -73,6 +73,8 @@ The right to write directly, create a direct chat and add to a group (`can_chat`
 `GET /me` → `reports_to`: the address of the person who gets reports from the app (`KOKSHA_REPORTS_TO`); absent if nobody is named, a report can then only be saved to a file. Anyone who has not been blocked may create a direct chat with this person and write to them, without a contact request. Each server checks its own setting, so a person on another server gets reports only if their own server names them too.
 
 A report is an ordinary encrypted message in that direct chat with the field `report: {kind, version, system, minutes?}`: `kind` is `bug` or `idea`, `version` and `system` are those of the app, `body` is the description. The journal of the last `minutes` is in `attachments` as `text/plain`; it has no message texts, and addresses in it are hidden. An `idea` has no journal. The client shows the person all of it before sending.
+
+When another person is named in `KOKSHA_REPORTS_TO`, the one who got reports before can hand theirs over: each goes to the new person as such a message, with `report.passed: {from, name, ts, state}` — the address and the name of the author, when it was sent, and its state (`waiting`, `working`, `checking`, `postponed` or `solved`). This is what the one who hands over says; the client shows who that was.
 
 ## 3.3 Rooms
 
